@@ -1,12 +1,33 @@
 import { BonusMeta, InvoiceItem } from "../types";
 
+/** First payout month (0-11) of a quarter's bonus: the quarter's own first month. */
+function firstPayoutMonth(quarter: number): number {
+  return (quarter - 1) * 3;
+}
+
+/**
+ * Short label for the months a quarter's bonus is paid out in, e.g.
+ *   describePayoutWindow(4, 3) -> "Oct–Dec"
+ * Shown next to the quarter in the UI so the payout window is visible when
+ * picking a quarter.
+ */
+export function describePayoutWindow(quarter: number, months: number): string {
+  const first = firstPayoutMonth(quarter);
+  const last = (first + Math.max(months || 1, 1) - 1) % 12;
+  const short = (month: number) =>
+    new Date(2000, month, 1).toLocaleString("default", { month: "short" });
+  return first === last ? short(first) : `${short(first)}–${short(last)}`;
+}
+
 /**
  * Compute which installment (1..N) of a quarterly bonus falls on `invoiceDate`.
- * Payouts start the month AFTER the quarter ends:
- *   Q1 (Jan-Mar) -> Apr,May,Jun
- *   Q2 (Apr-Jun) -> Jul,Aug,Sep
- *   Q3 (Jul-Sep) -> Oct,Nov,Dec
- *   Q4 (Oct-Dec) -> Jan,Feb,Mar (next year)
+ * The quarter names the months the bonus is paid out in:
+ *   Q1 -> Jan,Feb,Mar
+ *   Q2 -> Apr,May,Jun
+ *   Q3 -> Jul,Aug,Sep
+ *   Q4 -> Oct,Nov,Dec
+ * A spread longer than 3 months runs on past the quarter (Q4 over 6 months
+ * ends in March of the next year).
  *
  * If the invoice month falls outside the payout window the installment is
  * clamped and `outsideWindow` is set to true so the UI can flag it.
@@ -16,8 +37,7 @@ export function computeBonusInstallment(
   quarter: number,
   months: number,
 ): { installment: number; outsideWindow: boolean } {
-  const firstPayoutMonth = (quarter * 3) % 12; // 0-11
-  let offset = invoiceDate.getMonth() - firstPayoutMonth;
+  let offset = invoiceDate.getMonth() - firstPayoutMonth(quarter);
   if (offset < 0) offset += 12;
   const raw = offset + 1;
   const safeMonths = Math.max(months, 1);
@@ -28,7 +48,7 @@ export function computeBonusInstallment(
 /**
  * Build the display description for a bonus item using its stored metadata
  * and the current invoice date, e.g.
- *   "Q2 Team Bonus Payout Engineering 1/3 - July"
+ *   "Q3 Team Bonus Payout Engineering 1/3 - July"
  */
 export function describeBonus(
   meta: BonusMeta,
@@ -69,7 +89,7 @@ export function resolveItemDescription(
  * saved before we introduced structured metadata can be auto-migrated on
  * load without any user action.
  *
- * Matches e.g. "Q2 Team Bonus Payout Engineering 1/3 - July".
+ * Matches e.g. "Q3 Team Bonus Payout Engineering 1/3 - July".
  * The team is captured non-greedily so multi-word teams ("Data Platform")
  * still work. The month is discarded — it's re-derived from the invoice date.
  */

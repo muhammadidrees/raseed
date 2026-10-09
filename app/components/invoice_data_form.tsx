@@ -23,7 +23,7 @@ import { MonthPickerInput, DatePickerInput } from "@mantine/dates";
 import { InvoiceData } from "../types";
 import { useInvoiceDataContext } from "../context/InvoiceDataContext";
 import { useUnsavedChanges } from "../context/UnsavedChangesContext";
-import { describeBonus } from "../utils/bonus";
+import { describeBonus, describePayoutWindow } from "../utils/bonus";
 import {
   IconTrash,
   IconCurrencyEuro,
@@ -105,11 +105,10 @@ export default function InvoiceDataForm() {
   const [bonusPercent, setBonusPercent] = useState<number | string>(25);
   const [spreadMonths, setSpreadMonths] = useState<number | string>(3);
   const [bonusTeam, setBonusTeam] = useState<string>("Engineering");
-  // Default to the previous quarter (Q2 bonus is paid out in Q3, etc.).
+  // Default to the current quarter (Q4 bonus is paid out Oct-Dec, etc.).
   const [bonusQuarter, setBonusQuarter] = useState<string>(() => {
     const m = new Date().getMonth();
-    const currentQ = Math.floor(m / 3) + 1;
-    return String(currentQ === 1 ? 4 : currentQ - 1);
+    return String(Math.floor(m / 3) + 1);
   });
 
   useEffect(() => {
@@ -289,6 +288,9 @@ export default function InvoiceDataForm() {
       item.isBonusPayout && item.bonusMeta
         ? describeBonus(item.bonusMeta, invoiceDate)
         : null;
+    const payoutWindow = item.bonusMeta
+      ? describePayoutWindow(item.bonusMeta.quarter, item.bonusMeta.months)
+      : "";
     return (
       <Group
         key={item.key}
@@ -327,7 +329,7 @@ export default function InvoiceDataForm() {
             rightSection={
               bonusInfo?.outsideWindow ? (
                 <Tooltip
-                  label={`Invoice month is outside the Q${item.bonusMeta?.quarter} payout window — installment has been clamped. Change the invoice month or re-add the bonus with the correct quarter.`}
+                  label={`The Q${item.bonusMeta?.quarter} bonus is paid out ${payoutWindow}, so ${monthName} is outside its payout window — installment has been clamped. Change the invoice month or re-add the bonus with the correct quarter.`}
                   withArrow
                   multiline
                   w={240}
@@ -671,13 +673,11 @@ export default function InvoiceDataForm() {
               />
               <Select
                 label="Quarter"
-                description="Previous quarter by default"
-                data={[
-                  { value: "1", label: "Q1" },
-                  { value: "2", label: "Q2" },
-                  { value: "3", label: "Q3" },
-                  { value: "4", label: "Q4" },
-                ]}
+                description="Current quarter by default"
+                data={[1, 2, 3, 4].map((q) => ({
+                  value: String(q),
+                  label: `Q${q} · paid ${describePayoutWindow(q, Number(spreadMonths))}`,
+                }))}
                 value={bonusQuarter}
                 onChange={(v) => v && setBonusQuarter(v)}
                 allowDeselect={false}
@@ -713,13 +713,17 @@ export default function InvoiceDataForm() {
               const months = Number(spreadMonths);
               const quarter = Number(bonusQuarter);
               const invoiceDate = form.getValues().date ?? new Date();
-              const { description } = describeBonus(
+              const { description, outsideWindow } = describeBonus(
                 {
                   quarter,
                   team: bonusTeam || "Team",
                   months,
                 },
                 invoiceDate,
+              );
+              const invoiceMonthName = new Date(invoiceDate).toLocaleString(
+                "default",
+                { month: "long" },
               );
               const amount =
                 salary > 0 && pct > 0 && months > 0
@@ -738,6 +742,22 @@ export default function InvoiceDataForm() {
                   <Text size="sm" fw={500}>
                     {description}
                   </Text>
+                  {outsideWindow && (
+                    <Group gap={6} mt={4} wrap="nowrap" align="flex-start">
+                      <IconAlertTriangle
+                        size="0.9rem"
+                        color="var(--mantine-color-yellow-6)"
+                        style={{ flexShrink: 0, marginTop: 2 }}
+                      />
+                      <Text size="xs" c="dimmed">
+                        The Q{quarter} bonus is paid out{" "}
+                        {describePayoutWindow(quarter, months)}, so an invoice
+                        dated {invoiceMonthName} is outside its payout window.
+                        Pick the quarter whose payout months include{" "}
+                        {invoiceMonthName}.
+                      </Text>
+                    </Group>
+                  )}
                   {amount ? (
                     <>
                       <Text size="xs" c="dimmed" mt={4}>
