@@ -1,8 +1,16 @@
 import { BonusMeta, InvoiceItem } from "../types";
 
-/** First payout month (0-11) of a quarter's bonus: the quarter's own first month. */
-function firstPayoutMonth(quarter: number): number {
-  return (quarter - 1) * 3;
+/**
+ * First payout month (0-11) of a quarter's bonus: the quarter's own first
+ * month, counting quarters from `q1StartMonth` (0 = January).
+ */
+function firstPayoutMonth(quarter: number, q1StartMonth: number): number {
+  return (q1StartMonth + (quarter - 1) * 3) % 12;
+}
+
+/** Quarter (1-4) that `date` falls in when Q1 starts in `q1StartMonth`. */
+export function quarterOf(date: Date, q1StartMonth: number): number {
+  return Math.floor(((date.getMonth() - q1StartMonth + 12) % 12) / 3) + 1;
 }
 
 /**
@@ -11,8 +19,12 @@ function firstPayoutMonth(quarter: number): number {
  * Shown next to the quarter in the UI so the payout window is visible when
  * picking a quarter.
  */
-export function describePayoutWindow(quarter: number, months: number): string {
-  const first = firstPayoutMonth(quarter);
+export function describePayoutWindow(
+  quarter: number,
+  months: number,
+  q1StartMonth = 0,
+): string {
+  const first = firstPayoutMonth(quarter, q1StartMonth);
   const last = (first + Math.max(months || 1, 1) - 1) % 12;
   const short = (month: number) =>
     new Date(2000, month, 1).toLocaleString("default", { month: "short" });
@@ -21,13 +33,12 @@ export function describePayoutWindow(quarter: number, months: number): string {
 
 /**
  * Compute which installment (1..N) of a quarterly bonus falls on `invoiceDate`.
- * The quarter names the months the bonus is paid out in:
- *   Q1 -> Jan,Feb,Mar
- *   Q2 -> Apr,May,Jun
- *   Q3 -> Jul,Aug,Sep
- *   Q4 -> Oct,Nov,Dec
+ * The quarter names the months the bonus is paid out in, counted from the
+ * month Q1 starts in (companies differ, so it's a per-item setting):
+ *   Q1 starts in January -> Q1 Jan-Mar, Q2 Apr-Jun, Q3 Jul-Sep, Q4 Oct-Dec
+ *   Q1 starts in April   -> Q1 Apr-Jun, Q2 Jul-Sep, Q3 Oct-Dec, Q4 Jan-Mar
  * A spread longer than 3 months runs on past the quarter (Q4 over 6 months
- * ends in March of the next year).
+ * with a January start ends in March of the next year).
  *
  * If the invoice month falls outside the payout window the installment is
  * clamped and `outsideWindow` is set to true so the UI can flag it.
@@ -36,8 +47,10 @@ export function computeBonusInstallment(
   invoiceDate: Date,
   quarter: number,
   months: number,
+  q1StartMonth = 0,
 ): { installment: number; outsideWindow: boolean } {
-  let offset = invoiceDate.getMonth() - firstPayoutMonth(quarter);
+  let offset =
+    invoiceDate.getMonth() - firstPayoutMonth(quarter, q1StartMonth);
   if (offset < 0) offset += 12;
   const raw = offset + 1;
   const safeMonths = Math.max(months, 1);
@@ -58,6 +71,7 @@ export function describeBonus(
     invoiceDate,
     meta.quarter,
     meta.months,
+    meta.q1StartMonth ?? 0,
   );
   const monthName = new Date(invoiceDate).toLocaleString("default", {
     month: "long",

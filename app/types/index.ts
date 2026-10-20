@@ -35,6 +35,7 @@ export interface BonusMeta {
   quarter: number; // 1-4
   team: string;
   months: number; // total installments the bonus is spread over
+  q1StartMonth?: number; // 0-11, month the company's Q1 starts in; missing = January
 }
 
 export interface PersonalInfo {

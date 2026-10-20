@@ -23,7 +23,7 @@ import { MonthPickerInput, DatePickerInput } from "@mantine/dates";
 import { InvoiceData } from "../types";
 import { useInvoiceDataContext } from "../context/InvoiceDataContext";
 import { useUnsavedChanges } from "../context/UnsavedChangesContext";
-import { describeBonus, describePayoutWindow } from "../utils/bonus";
+import { describeBonus, describePayoutWindow, quarterOf } from "../utils/bonus";
 import {
   IconTrash,
   IconCurrencyEuro,
@@ -41,6 +41,11 @@ const TERM_DESCRIPTIONS: Record<string, string> = {
   net_60: "Due 60 days after invoice date — common for large contracts",
   custom: "Set your own number of days",
 };
+
+const MONTH_OPTIONS = Array.from({ length: 12 }, (_, m) => ({
+  value: String(m),
+  label: new Date(2000, m, 1).toLocaleString("default", { month: "long" }),
+}));
 
 const TERM_DAYS: Record<string, number> = {
   due_on_receipt: 0,
@@ -105,17 +110,37 @@ export default function InvoiceDataForm() {
   const [bonusPercent, setBonusPercent] = useState<number | string>(25);
   const [spreadMonths, setSpreadMonths] = useState<number | string>(3);
   const [bonusTeam, setBonusTeam] = useState<string>("Engineering");
-  // Default to the current quarter (Q4 bonus is paid out Oct-Dec, etc.).
-  const [bonusQuarter, setBonusQuarter] = useState<string>(() => {
-    const m = new Date().getMonth();
-    return String(Math.floor(m / 3) + 1);
-  });
+  // Month the contractor's company starts Q1 in (0 = January). Remembered in
+  // its own localStorage key and saved on each bonus item, so changing it
+  // later doesn't re-number bonuses already on an invoice.
+  const [bonusQ1Start, setBonusQ1Start] = useState<string>("0");
+  // Default to the current quarter, counted from the Q1 start month.
+  const [bonusQuarter, setBonusQuarter] = useState<string>(() =>
+    String(quarterOf(new Date(), 0)),
+  );
 
   useEffect(() => {
     const stored = localStorage.getItem("monthlySalary");
     if (stored) setMonthlySalary(parseFloat(stored));
     setSalaryLoaded(true);
+    const storedQ1Start = Number(localStorage.getItem("bonusQ1StartMonth"));
+    if (
+      Number.isInteger(storedQ1Start) &&
+      storedQ1Start > 0 &&
+      storedQ1Start < 12
+    ) {
+      setBonusQ1Start(String(storedQ1Start));
+      setBonusQuarter(String(quarterOf(new Date(), storedQ1Start)));
+    }
   }, []);
+
+  const handleQ1StartChange = (value: string | null) => {
+    if (!value) return;
+    setBonusQ1Start(value);
+    // Keep "current quarter" selected under the new numbering.
+    setBonusQuarter(String(quarterOf(new Date(), Number(value))));
+    localStorage.setItem("bonusQ1StartMonth", value);
+  };
 
   useEffect(() => {
     if (!salaryLoaded) return;
@@ -289,7 +314,11 @@ export default function InvoiceDataForm() {
         ? describeBonus(item.bonusMeta, invoiceDate)
         : null;
     const payoutWindow = item.bonusMeta
-      ? describePayoutWindow(item.bonusMeta.quarter, item.bonusMeta.months)
+      ? describePayoutWindow(
+          item.bonusMeta.quarter,
+          item.bonusMeta.months,
+          item.bonusMeta.q1StartMonth,
+        )
       : "";
     return (
       <Group
@@ -664,6 +693,14 @@ export default function InvoiceDataForm() {
               onChange={setMonthlySalary}
               rightSection={<IconCurrencyEuro size="1rem" />}
             />
+            <Select
+              label="Quarter 1 starts in"
+              description="Your company's first quarter — e.g. April if Q3 is Oct–Dec. Remembered for next time."
+              data={MONTH_OPTIONS}
+              value={bonusQ1Start}
+              onChange={handleQ1StartChange}
+              allowDeselect={false}
+            />
             <Group grow>
               <TextInput
                 label="Team"
@@ -676,7 +713,7 @@ export default function InvoiceDataForm() {
                 description="Current quarter by default"
                 data={[1, 2, 3, 4].map((q) => ({
                   value: String(q),
-                  label: `Q${q} · paid ${describePayoutWindow(q, Number(spreadMonths))}`,
+                  label: `Q${q} · paid ${describePayoutWindow(q, Number(spreadMonths), Number(bonusQ1Start))}`,
                 }))}
                 value={bonusQuarter}
                 onChange={(v) => v && setBonusQuarter(v)}
@@ -712,12 +749,14 @@ export default function InvoiceDataForm() {
               const pct = Number(bonusPercent);
               const months = Number(spreadMonths);
               const quarter = Number(bonusQuarter);
+              const q1StartMonth = Number(bonusQ1Start);
               const invoiceDate = form.getValues().date ?? new Date();
               const { description, outsideWindow } = describeBonus(
                 {
                   quarter,
                   team: bonusTeam || "Team",
                   months,
+                  q1StartMonth,
                 },
                 invoiceDate,
               );
@@ -751,8 +790,9 @@ export default function InvoiceDataForm() {
                       />
                       <Text size="xs" c="dimmed">
                         The Q{quarter} bonus is paid out{" "}
-                        {describePayoutWindow(quarter, months)}, so an invoice
-                        dated {invoiceMonthName} is outside its payout window.
+                        {describePayoutWindow(quarter, months, q1StartMonth)},
+                        so an invoice dated {invoiceMonthName} is outside its
+                        payout window.
                         Pick the quarter whose payout months include{" "}
                         {invoiceMonthName}.
                       </Text>
@@ -799,6 +839,7 @@ export default function InvoiceDataForm() {
                     quarter,
                     team: bonusTeam.trim(),
                     months,
+                    q1StartMonth: Number(bonusQ1Start),
                   };
                   // Snapshot a description so legacy render paths (or a
                   // freshly deserialized item without meta) still have text.
