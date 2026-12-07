@@ -13,7 +13,7 @@ import {
   Paper,
   SimpleGrid,
   CopyButton,
-  Alert,
+  Indicator,
 } from "@mantine/core";
 import {
   IconDownload,
@@ -22,7 +22,6 @@ import {
   IconFileExport,
   IconMail,
   IconFileTypePdf,
-  IconAlertTriangle,
   IconExternalLink,
 } from "@tabler/icons-react";
 import dynamic from "next/dynamic";
@@ -30,9 +29,9 @@ import { usePersonalFormContext } from "../context/PersonalInfoContext";
 import { useCompanyFormContext } from "../context/CompanyInfoContext";
 import { useInvoiceDataContext } from "../context/InvoiceDataContext";
 import { useBankFormContext } from "../context/BankInfoContext";
-import { useUnsavedChanges } from "../context/UnsavedChangesContext";
 import { useInvoiceShell } from "../context/InvoiceShellContext";
 import { MyDocument } from "./preview";
+import { PreSendCheckPanel, usePreSendCheck } from "./PreSendCheck";
 
 const PDFDownloadLink = dynamic(
   () => import("@react-pdf/renderer").then((mod) => mod.PDFDownloadLink),
@@ -44,7 +43,7 @@ export function ExportModal() {
   const { companyFormData } = useCompanyFormContext();
   const { invoiceFromData } = useInvoiceDataContext();
   const { bankFromData } = useBankFormContext();
-  const { unsaved, hasAnyUnsaved } = useUnsavedChanges();
+  const report = usePreSendCheck();
   const { exportFileLabel, templateConfig } = useInvoiceShell();
 
   const [opened, { open, close }] = useDisclosure(false);
@@ -100,10 +99,6 @@ export function ExportModal() {
     [opened],
   );
 
-  const unsavedLabels = Object.entries(unsaved)
-    .filter(([, dirty]) => dirty)
-    .map(([key]) => key);
-
   return (
     <>
       <Modal
@@ -124,17 +119,9 @@ export function ExportModal() {
         keepMounted={false}
       >
         <SimpleGrid cols={2} spacing="xl" pt="sm">
-          {hasAnyUnsaved && (
-            <Alert
-              icon={<IconAlertTriangle size={16} />}
-              color="orange"
-              variant="light"
-              title="Unsaved changes"
-              style={{ gridColumn: "1 / -1" }}
-            >
-              {`${unsavedLabels.join(", ")} ${unsavedLabels.length === 1 ? "has" : "have"} unsaved changes and won't be reflected in the downloaded PDF.`}
-            </Alert>
-          )}
+          <div style={{ gridColumn: "1 / -1" }}>
+            <PreSendCheckPanel report={report} />
+          </div>
 
           {/* LEFT — Primary: PDF download */}
           <Paper withBorder radius="md" p="lg">
@@ -165,10 +152,15 @@ export function ExportModal() {
                     leftSection={<IconDownload size={16} />}
                     loading={loading}
                     disabled={loading}
-                    variant="filled"
+                    variant={report.errors > 0 ? "light" : "filled"}
+                    color={report.errors > 0 ? "red" : undefined}
                     size="md"
                   >
-                    {loading ? "Preparing…" : "Download PDF"}
+                    {loading
+                      ? "Preparing…"
+                      : report.errors > 0
+                        ? "Download anyway"
+                        : "Download PDF"}
                   </Button>
                 )}
               </PDFDownloadLink>
@@ -302,14 +294,26 @@ export function ExportModal() {
         </SimpleGrid>
       </Modal>
 
-      <Button
-        leftSection={<IconFileExport size={16} />}
-        variant="light"
-        size="sm"
-        onClick={handleOpen}
+      <Indicator
+        label={report.errors || report.warnings}
+        color={report.errors ? "red" : "orange"}
+        size={16}
+        disabled={report.errors + report.warnings === 0}
       >
-        Export
-      </Button>
+        <Button
+          leftSection={<IconFileExport size={16} />}
+          variant="light"
+          size="sm"
+          onClick={handleOpen}
+          title={
+            report.errors
+              ? `${report.errors} problem(s) found by the pre-send check`
+              : undefined
+          }
+        >
+          Export
+        </Button>
+      </Indicator>
     </>
   );
 }
