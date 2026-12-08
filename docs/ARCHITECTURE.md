@@ -88,4 +88,19 @@ Approximate, Dec 2026; check the AWS calculator for your region (Mumbai `ap-sout
 | **AWS, small** — RDS Postgres `db.t4g.micro` + Next.js on Lambda/Amplify + S3 + Cognito | ≈ $15–25 | RDS micro is ≈ $12/mo plus storage/backups; app hosting and S3 cost cents at this traffic; Cognito is free at this size. New AWS accounts get up to $100–200 in credits, and a free plan that includes a micro RDS instance, which covers the first months. |
 | AWS, cheapest — one Lightsail VM running app + Postgres | ≈ $5–12 | You become the database admin (backups, upgrades, security). Not recommended for other people's money records. |
 
-**Verdict:** AWS is somewhat cheaper than paid Supabase + Vercel and gives you more control, but it isn't dramatically cheaper at this size, and every hour spent moving is an hour not spent getting a second building. Recommendation: build portably now (§3), stay on Supabase + Vercel through Phase 0, and **move to AWS when the first real building goes live** — that's the moment you'd otherwise have to start paying, and AWS credits cover the start.
+### Pay-per-use options (no always-on server)
+
+Raseed's load is tiny: one 72-flat building makes ~100 receipts and ~300 ledger rows a month. Even 100 buildings for 5 years is ~2 million rows — well under 1 GB. So the database should cost what it's used for, not run a server 24/7.
+
+| Option | Cost at this size | Catch |
+|---|---|---|
+| **Neon** (serverless Postgres) | Free plan covers it; paid is per CU-hour + storage | Sleeps after 5 min idle; wakes in under a second. Not AWS-owned, but runs on AWS and is plain Postgres — moving in or out is a `pg_dump`. |
+| **Aurora PostgreSQL serverless** (AWS) | Free plan since Mar 2026 (up to 4 ACU, 1 GiB); paid billed per second from zero | Waking from zero takes seconds (too slow for the first tap at someone's door); keeping it warm costs more than a micro RDS. |
+| Supabase free → Pro | $0 → $25 | Includes auth; free tier pauses after a week idle. |
+| DynamoDB (AWS, pay per request) | ≈ $0 | Not Postgres: no joins or SQL reports, no RLS, sequential receipt numbers and the hash chain need hand-built logic. A rewrite, not a move. |
+
+### Why Postgres and not MongoDB
+
+The "dynamic" parts — each org's charge rules, receipt layouts, the frozen receipt snapshot — are documents, and Postgres stores them as `jsonb` (it already does for `invoice_templates.config`). The **money** parts are not dynamic and need guarantees: one transaction that records the payment, numbers the receipt, hashes it and chains it; unique sequential numbers; sums for "who owes what"; tenant isolation enforced in the database. Postgres does all of that natively. MongoDB can do transactions but has no row-level security, would mean rewriting the existing orgs/templates/auth, and on AWS its native option (DocumentDB) has no free tier and starts around $80/month. MongoDB Atlas's free cluster is fine for size, but then you're on Atlas, not AWS. Cost is not a reason to switch: the expensive thing is an always-on server, and that's a hosting choice, not a database choice.
+
+**Verdict:** AWS is somewhat cheaper than paid Supabase + Vercel and gives you more control, but it isn't dramatically cheaper at this size, and every hour spent moving is an hour not spent getting a second building. Recommendation: build portably now (§3) and stay on Supabase + Vercel through Phase 0. When the first real building goes live, the cheapest sound setup is **pay-per-use Postgres (Neon, or Aurora's free plan while it lasts) + the app on AWS Lambda/Amplify + S3** — roughly $0–5/month at one building, growing with use instead of a fixed server bill.
