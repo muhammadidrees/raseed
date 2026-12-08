@@ -4,7 +4,6 @@ import { useSearchParams } from "next/navigation";
 import { Box, Button, Center, Container, Divider, Group, Paper, Stack, Text } from "@mantine/core";
 import { IconPrinter } from "@tabler/icons-react";
 import {
-  KIND_LABEL,
   decodeReceipt,
   formatMoney,
   monthLabel,
@@ -24,7 +23,7 @@ export function ReceiptView() {
   }
 
   const when = new Date(d.t);
-  const coveredTotal = d.c.reduce((a, c) => a + c[2], 0);
+  const coveredTotal = d.c.reduce((a, c) => a + c[3], 0);
   const advance = d.a - coveredTotal;
 
   return (
@@ -62,10 +61,10 @@ export function ReceiptView() {
           </Paper>
 
           <Stack gap={6}>
-            {d.c.map(([m, k, amt], i) => (
+            {d.c.map(([m, name, icon, amt], i) => (
               <Group key={i} justify="space-between">
                 <Text size="sm">
-                  {KIND_LABEL[k].icon} {KIND_LABEL[k].en} — {monthLabel(m)}
+                  {icon} {name} — {monthLabel(m)}
                 </Text>
                 <Text size="sm" fw={600}>
                   {formatMoney(amt, d.cur)}

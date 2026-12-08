@@ -15,9 +15,11 @@ import {
   NumberInput,
   Paper,
   ScrollArea,
+  SegmentedControl,
   Select,
   SimpleGrid,
   Stack,
+  Switch,
   Table,
   Tabs,
   Text,
@@ -40,11 +42,15 @@ import {
   monthsBetween,
   paymentsCsv,
   receiptNoLabel,
+  type ChargeRule,
+  type CollectConfig,
   type CollectState,
   type Unit,
 } from "@/lib/collection";
 import { useCollectStore } from "../useCollectStore";
 import { shareHref } from "../CollectorScreen";
+
+const ICONS = ["🏠", "🚗", "💧", "⚡", "🧹", "🛗", "🔒", "🌳", "🎓", "🚐", "🕌", "🤝", "💰", "🧾", "⏰"];
 
 export function SetupScreen() {
   const { state, update, reset } = useCollectStore();
@@ -63,9 +69,9 @@ export function SetupScreen() {
             <IconArrowLeft size={20} />
           </ActionIcon>
           <Box>
-            <Title order={2}>{state.settings.name}</Title>
+            <Title order={2}>{state.name}</Title>
             <Text size="sm" c="dimmed">
-              Committee setup — the collector never sees this screen.
+              Admin setup — the collector never sees this screen.
             </Text>
           </Box>
         </Group>
@@ -90,7 +96,7 @@ export function SetupScreen() {
         <Tabs.List mb="md">
           <Tabs.Tab value="records">Records</Tabs.Tab>
           <Tabs.Tab value="rules">Charges & rules</Tabs.Tab>
-          <Tabs.Tab value="units">{state.settings.unitWord}s</Tabs.Tab>
+          <Tabs.Tab value="units">{state.config.unitWord}s</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="records">
           <Records state={state} update={update} />
@@ -108,115 +114,218 @@ export function SetupScreen() {
 
 type Props = { state: CollectState; update: (s: CollectState) => void };
 
+function IconPick({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <Select
+      w={76}
+      data={ICONS.includes(value) ? ICONS : [value, ...ICONS]}
+      value={value}
+      allowDeselect={false}
+      onChange={(v) => v && onChange(v)}
+      styles={{ input: { fontSize: 20 }, option: { fontSize: 20 } }}
+      aria-label="Icon"
+    />
+  );
+}
+
 // ---------------------------------------------------------------------------
 
 function Rules({ state, update }: Props) {
-  const s = state.settings;
-  const set = (patch: Partial<typeof s>) => update({ ...state, settings: { ...s, ...patch } });
+  const c = state.config;
+  const set = (patch: Partial<CollectConfig>) => update({ ...state, config: { ...c, ...patch } });
+  const setRule = (i: number, rule: ChargeRule) => {
+    const charges = [...c.charges];
+    charges[i] = rule;
+    set({ charges });
+  };
+  const money = { min: 0, thousandSeparator: true, prefix: `${c.currency} ` };
+
   return (
-    <Stack maw={640}>
+    <Stack maw={760}>
       <SimpleGrid cols={{ base: 1, sm: 2 }}>
-        <TextInput label="Building name" value={s.name} onChange={(e) => set({ name: e.currentTarget.value })} />
+        <TextInput label="Name" value={state.name} onChange={(e) => update({ ...state, name: e.currentTarget.value })} />
+        <TextInput label="Currency" value={c.currency} onChange={(e) => set({ currency: e.currentTarget.value })} />
         <TextInput
-          label="Collecting from (word)"
-          description="Flat, House, Shop, Member…"
-          value={s.unitWord}
+          label="Who pays (word)"
+          description="Flat, House, Shop, Member, Student…"
+          value={c.unitWord}
           onChange={(e) => set({ unitWord: e.currentTarget.value })}
+        />
+        <TextInput
+          label="Grouped by (word)"
+          description="Floor, Block, Class… (collector picks this first)"
+          value={c.groupWord}
+          onChange={(e) => set({ groupWord: e.currentTarget.value })}
         />
         <TextInput
           label="First month to charge"
           description="YYYY-MM"
-          value={s.startMonth}
-          onChange={(e) => {
+          defaultValue={c.startMonth}
+          onBlur={(e) => {
             const v = e.currentTarget.value;
             if (/^\d{4}-\d{2}$/.test(v)) set({ startMonth: v });
           }}
         />
-        <TextInput label="Currency" value={s.currency} onChange={(e) => set({ currency: e.currentTarget.value })} />
       </SimpleGrid>
 
       <Paper withBorder p="md" radius="md">
-        <Text fw={600} mb="xs">
-          🏠 Monthly maintenance by {s.unitWord.toLowerCase()} type
+        <Text fw={600}>Categories</Text>
+        <Text size="sm" c="dimmed" mb="xs">
+          Kinds of {c.unitWord.toLowerCase()} that pay different amounts — e.g. Big / Small, Class 9 / Class 10.
         </Text>
         <Stack gap="xs">
-          {s.unitTypes.map((t, i) => (
-            <Group key={t.id} wrap="nowrap">
-              <TextInput
-                style={{ flex: 1 }}
-                value={t.name}
-                onChange={(e) => {
-                  const unitTypes = [...s.unitTypes];
-                  unitTypes[i] = { ...t, name: e.currentTarget.value };
-                  set({ unitTypes });
-                }}
-              />
-              <NumberInput
-                w={140}
-                min={0}
-                thousandSeparator
-                prefix={`${s.currency} `}
-                value={t.amount}
-                onChange={(v) => {
-                  const unitTypes = [...s.unitTypes];
-                  unitTypes[i] = { ...t, amount: Number(v) || 0 };
-                  set({ unitTypes });
-                }}
-              />
-              <ActionIcon
-                variant="subtle"
-                color="red"
-                disabled={state.units.some((u) => u.typeId === t.id)}
-                title={state.units.some((u) => u.typeId === t.id) ? "In use" : "Remove"}
-                onClick={() => set({ unitTypes: s.unitTypes.filter((x) => x.id !== t.id) })}
-              >
-                <IconTrash size={16} />
-              </ActionIcon>
-            </Group>
-          ))}
+          {c.categories.map((cat, i) => {
+            const used = state.units.some((u) => u.categoryId === cat.id);
+            return (
+              <Group key={cat.id} wrap="nowrap">
+                <TextInput
+                  style={{ flex: 1 }}
+                  value={cat.name}
+                  onChange={(e) => {
+                    const categories = [...c.categories];
+                    categories[i] = { ...cat, name: e.currentTarget.value };
+                    set({ categories });
+                  }}
+                />
+                <ActionIcon
+                  variant="subtle"
+                  color="red"
+                  disabled={used}
+                  title={used ? "In use" : "Remove"}
+                  onClick={() => set({ categories: c.categories.filter((x) => x.id !== cat.id) })}
+                >
+                  <IconTrash size={16} />
+                </ActionIcon>
+              </Group>
+            );
+          })}
           <Button
             variant="light"
             size="xs"
-            leftSection={<IconPlus size={14} />}
             w="fit-content"
-            onClick={() =>
-              set({
-                unitTypes: [...s.unitTypes, { id: `t${Date.now()}`, name: "New type", amount: 0 }],
-              })
-            }
+            leftSection={<IconPlus size={14} />}
+            onClick={() => set({ categories: [...c.categories, { id: `c${Date.now()}`, name: "New category" }] })}
           >
-            Add type
+            Add category
           </Button>
         </Stack>
       </Paper>
 
-      <SimpleGrid cols={{ base: 1, sm: 3 }}>
-        <NumberInput
-          label="🚗 Parking per car / month"
-          min={0}
-          thousandSeparator
-          prefix={`${s.currency} `}
-          value={s.parkingPerCar}
-          onChange={(v) => set({ parkingPerCar: Number(v) || 0 })}
-        />
-        <NumberInput
-          label="⏰ Late fee per month"
-          description="0 = no late fee"
-          min={0}
-          thousandSeparator
-          prefix={`${s.currency} `}
-          value={s.lateFee}
-          onChange={(v) => set({ lateFee: Number(v) || 0 })}
-        />
-        <NumberInput
-          label="Late after day"
-          description="Paid on or before this day = on time"
-          min={1}
-          max={28}
-          value={s.dueDay}
-          onChange={(v) => set({ dueDay: Math.min(28, Math.max(1, Number(v) || 1)) })}
-        />
-      </SimpleGrid>
+      <Paper withBorder p="md" radius="md">
+        <Text fw={600}>Monthly charges</Text>
+        <Text size="sm" c="dimmed" mb="sm">
+          Each charge shows as its own line on the receipt, with its icon.
+        </Text>
+        <Stack gap="md">
+          {c.charges.map((r, i) => (
+            <Paper key={r.id} withBorder p="sm" radius="md" bg="var(--mantine-color-gray-0)">
+              <Group wrap="nowrap" mb="xs">
+                <IconPick value={r.icon} onChange={(icon) => setRule(i, { ...r, icon })} />
+                <TextInput
+                  style={{ flex: 1 }}
+                  value={r.name}
+                  onChange={(e) => setRule(i, { ...r, name: e.currentTarget.value })}
+                />
+                <ActionIcon variant="subtle" color="red" onClick={() => set({ charges: c.charges.filter((x) => x.id !== r.id) })}>
+                  <IconTrash size={16} />
+                </ActionIcon>
+              </Group>
+              <SegmentedControl
+                size="xs"
+                mb="xs"
+                value={r.kind}
+                onChange={(kind) => {
+                  const base = { id: r.id, name: r.name, icon: r.icon };
+                  const amount = r.kind === "by_category" ? 0 : r.amount;
+                  if (kind === "fixed") setRule(i, { ...base, kind, amount });
+                  else if (kind === "per_count") setRule(i, { ...base, kind, amount, countLabel: "Count" });
+                  else setRule(i, { ...base, kind: "by_category", amounts: {} });
+                }}
+                data={[
+                  { value: "fixed", label: "Same for all" },
+                  { value: "by_category", label: "By category" },
+                  { value: "per_count", label: "× count per " + c.unitWord.toLowerCase() },
+                ]}
+              />
+              {r.kind === "fixed" && (
+                <NumberInput {...money} w={180} label="Amount per month" value={r.amount} onChange={(v) => setRule(i, { ...r, amount: Number(v) || 0 })} />
+              )}
+              {r.kind === "by_category" &&
+                (c.categories.length === 0 ? (
+                  <Text size="sm" c="orange">
+                    Add categories above first.
+                  </Text>
+                ) : (
+                  <Group>
+                    {c.categories.map((cat) => (
+                      <NumberInput
+                        key={cat.id}
+                        {...money}
+                        w={170}
+                        label={cat.name}
+                        value={r.amounts[cat.id] ?? 0}
+                        onChange={(v) => setRule(i, { ...r, amounts: { ...r.amounts, [cat.id]: Number(v) || 0 } })}
+                      />
+                    ))}
+                  </Group>
+                ))}
+              {r.kind === "per_count" && (
+                <Group>
+                  <TextInput
+                    w={170}
+                    label="What is counted"
+                    description="e.g. Cars, Children"
+                    value={r.countLabel}
+                    onChange={(e) => setRule(i, { ...r, countLabel: e.currentTarget.value })}
+                  />
+                  <NumberInput
+                    {...money}
+                    w={170}
+                    label="Amount for each"
+                    description="Set counts in the list"
+                    value={r.amount}
+                    onChange={(v) => setRule(i, { ...r, amount: Number(v) || 0 })}
+                  />
+                </Group>
+              )}
+            </Paper>
+          ))}
+          <Button
+            variant="light"
+            size="xs"
+            w="fit-content"
+            leftSection={<IconPlus size={14} />}
+            onClick={() =>
+              set({ charges: [...c.charges, { id: `r${Date.now()}`, name: "New charge", icon: "💰", kind: "fixed", amount: 0 }] })
+            }
+          >
+            Add charge
+          </Button>
+        </Stack>
+      </Paper>
+
+      <Paper withBorder p="md" radius="md">
+        <Group justify="space-between" mb="xs">
+          <Text fw={600}>Late fee</Text>
+          <Switch checked={c.lateFee.enabled} onChange={(e) => set({ lateFee: { ...c.lateFee, enabled: e.currentTarget.checked } })} />
+        </Group>
+        {c.lateFee.enabled && (
+          <Group align="flex-end">
+            <IconPick value={c.lateFee.icon} onChange={(icon) => set({ lateFee: { ...c.lateFee, icon } })} />
+            <TextInput label="Name" w={160} value={c.lateFee.name} onChange={(e) => set({ lateFee: { ...c.lateFee, name: e.currentTarget.value } })} />
+            <NumberInput {...money} w={150} label="Per late month" value={c.lateFee.amount} onChange={(v) => set({ lateFee: { ...c.lateFee, amount: Number(v) || 0 } })} />
+            <NumberInput
+              w={170}
+              label="Late after day"
+              description="Paid by this day = on time"
+              min={1}
+              max={28}
+              value={c.lateFee.afterDay}
+              onChange={(v) => set({ lateFee: { ...c.lateFee, afterDay: Math.min(28, Math.max(1, Number(v) || 1)) } })}
+            />
+          </Group>
+        )}
+      </Paper>
     </Stack>
   );
 }
@@ -224,25 +333,30 @@ function Rules({ state, update }: Props) {
 // ---------------------------------------------------------------------------
 
 function Units({ state, update }: Props) {
-  const s = state.settings;
+  const c = state.config;
+  const countRules = c.charges.filter((r) => r.kind === "per_count");
   const setUnit = (i: number, patch: Partial<Unit>) => {
     const units = [...state.units];
     units[i] = { ...units[i], ...patch };
     update({ ...state, units });
   };
-  const typeOptions = s.unitTypes.map((t) => ({ value: t.id, label: `${t.name} (${formatMoney(t.amount, s.currency)})` }));
+  const catOptions = c.categories.map((x) => ({ value: x.id, label: x.name }));
   return (
     <Stack>
       <LayoutGenerator state={state} update={update} />
       <ScrollArea>
-        <Table miw={720} verticalSpacing="xs">
+        <Table miw={760 + countRules.length * 90} verticalSpacing="xs">
           <Table.Thead>
             <Table.Tr>
-              <Table.Th>{s.unitWord}</Table.Th>
-              <Table.Th>Floor</Table.Th>
-              <Table.Th>Type</Table.Th>
-              <Table.Th>Cars</Table.Th>
-              <Table.Th>Resident</Table.Th>
+              <Table.Th>{c.unitWord}</Table.Th>
+              <Table.Th>{c.groupWord}</Table.Th>
+              {catOptions.length > 0 && <Table.Th>Category</Table.Th>}
+              {countRules.map((r) => (
+                <Table.Th key={r.id}>
+                  {r.icon} {r.kind === "per_count" ? r.countLabel : ""}
+                </Table.Th>
+              ))}
+              <Table.Th>Name</Table.Th>
               <Table.Th>WhatsApp number</Table.Th>
               <Table.Th />
             </Table.Tr>
@@ -256,12 +370,21 @@ function Units({ state, update }: Props) {
                 <Table.Td w={70}>
                   <TextInput value={u.group ?? ""} onChange={(e) => setUnit(i, { group: e.currentTarget.value })} />
                 </Table.Td>
-                <Table.Td w={220}>
-                  <Select data={typeOptions} value={u.typeId} allowDeselect={false} onChange={(v) => v && setUnit(i, { typeId: v })} />
-                </Table.Td>
-                <Table.Td w={90}>
-                  <NumberInput min={0} max={9} value={u.parking} onChange={(v) => setUnit(i, { parking: Number(v) || 0 })} />
-                </Table.Td>
+                {catOptions.length > 0 && (
+                  <Table.Td w={160}>
+                    <Select data={catOptions} value={u.categoryId ?? null} onChange={(v) => setUnit(i, { categoryId: v ?? undefined })} />
+                  </Table.Td>
+                )}
+                {countRules.map((r) => (
+                  <Table.Td key={r.id} w={90}>
+                    <NumberInput
+                      min={0}
+                      max={99}
+                      value={u.counts[r.id] ?? 0}
+                      onChange={(v) => setUnit(i, { counts: { ...u.counts, [r.id]: Number(v) || 0 } })}
+                    />
+                  </Table.Td>
+                ))}
                 <Table.Td>
                   <TextInput value={u.residentName ?? ""} placeholder="Optional" onChange={(e) => setUnit(i, { residentName: e.currentTarget.value })} />
                 </Table.Td>
@@ -293,12 +416,12 @@ function Units({ state, update }: Props) {
             ...state,
             units: [
               ...state.units,
-              { id: `u${Date.now()}`, label: "New", typeId: s.unitTypes[0]?.id ?? "", parking: 0 },
+              { id: `u${Date.now()}`, label: "New", categoryId: c.categories[0]?.id, counts: {} },
             ],
           })
         }
       >
-        Add {s.unitWord.toLowerCase()}
+        Add {c.unitWord.toLowerCase()}
       </Button>
     </Stack>
   );
@@ -308,70 +431,71 @@ function Units({ state, update }: Props) {
 
 /** Set up a whole floor-numbered building at once: 101–108, 201–208, … */
 function LayoutGenerator({ state, update }: Props) {
-  const s = state.settings;
+  const c = state.config;
   const [floors, setFloors] = useState(9);
   const [perFloor, setPerFloor] = useState(8);
-  const [typeAt, setTypeAt] = useState<string[]>(() =>
-    Array.from({ length: 8 }, (_, i) => (i === 3 || i === 4 ? "small" : "big")),
-  );
-  const typeName = (id: string) => s.unitTypes.find((t) => t.id === id)?.name ?? "?";
+  // Start from the current pattern on the first group, so re-running keeps it.
+  const [categoryAt, setCategoryAt] = useState<string[]>(() => {
+    const first = state.units.filter((u) => u.group === state.units[0]?.group);
+    return first.map((u) => u.categoryId ?? "");
+  });
+  const ids = c.categories.map((x) => x.id);
+  const positions = Array.from({ length: perFloor }, (_, i) => categoryAt[i] ?? ids[0] ?? "");
+  const catName = (id: string) => c.categories.find((x) => x.id === id)?.name ?? "—";
   const cycle = (i: number) => {
-    const ids = s.unitTypes.map((t) => t.id);
-    const next = [...typeAt];
+    if (ids.length === 0) return;
+    const next = [...positions];
     next[i] = ids[(ids.indexOf(next[i]) + 1) % ids.length];
-    setTypeAt(next);
+    setCategoryAt(next);
   };
-  const positions = Array.from({ length: perFloor }, (_, i) => typeAt[i] ?? s.unitTypes[0]?.id ?? "");
-  const example = (p: number) => `1${String(p).padStart(2, "0")}`;
 
   return (
     <Paper withBorder radius="md" p="md">
-      <Text fw={600}>Building layout</Text>
+      <Text fw={600}>Numbered building layout</Text>
       <Text size="sm" c="dimmed" mb="sm">
-        Creates {floors * perFloor} {s.unitWord.toLowerCase()}s numbered 101–{floors}
-        {String(perFloor).padStart(2, "0")}. Existing cars, names and numbers are kept.
+        For buildings numbered by {c.groupWord.toLowerCase()}: creates {floors * perFloor} {c.unitWord.toLowerCase()}s,
+        101–{floors}
+        {String(perFloor).padStart(2, "0")}. Existing counts, names and numbers are kept.
       </Text>
       <Group align="flex-end" mb="sm">
-        <NumberInput label="Floors" min={1} max={40} w={100} value={floors} onChange={(v) => setFloors(Math.max(1, Number(v) || 1))} />
+        <NumberInput label={`${c.groupWord}s`} min={1} max={40} w={100} value={floors} onChange={(v) => setFloors(Math.max(1, Number(v) || 1))} />
         <NumberInput
-          label={`${s.unitWord}s per floor`}
+          label={`${c.unitWord}s per ${c.groupWord.toLowerCase()}`}
           min={1}
           max={30}
-          w={140}
+          w={160}
           value={perFloor}
           onChange={(v) => setPerFloor(Math.max(1, Number(v) || 1))}
         />
       </Group>
-      <Text size="sm" mb={6}>
-        Type of each position (tap to change) — same on every floor:
-      </Text>
-      <Group gap="xs" mb="md">
-        {positions.map((t, i) => (
-          <Button
-            key={i}
-            size="xs"
-            variant={t === s.unitTypes[0]?.id ? "light" : "filled"}
-            onClick={() => cycle(i)}
-            title={typeName(t)}
-          >
-            {example(i + 1)} · {typeName(t)}
-          </Button>
-        ))}
-      </Group>
+      {ids.length > 1 && (
+        <>
+          <Text size="sm" mb={6}>
+            Category of each position (tap to change) — same on every {c.groupWord.toLowerCase()}:
+          </Text>
+          <Group gap="xs" mb="md">
+            {positions.map((cat, i) => (
+              <Button key={i} size="xs" variant={cat === ids[0] ? "filled" : "light"} onClick={() => cycle(i)}>
+                {`1${String(i + 1).padStart(2, "0")}`} · {catName(cat)}
+              </Button>
+            ))}
+          </Group>
+        </>
+      )}
       <Button
         onClick={() => {
-          const units = generateUnits({ floors, perFloor, typeAt: positions, existing: state.units });
+          const units = generateUnits({ floors, perFloor, categoryAt: positions, existing: state.units });
           const dropped = state.units.filter((u) => !units.some((x) => x.id === u.id));
           const withReceipts = dropped.filter((u) => state.payments.some((p) => p.unitId === u.id));
           if (withReceipts.length > 0) {
             alert(`Can't remove ${withReceipts.map((u) => u.label).join(", ")} — they have receipts.`);
             return;
           }
-          if (!confirm(`Replace the ${s.unitWord.toLowerCase()} list with ${units.length} ${s.unitWord.toLowerCase()}s?`)) return;
+          if (!confirm(`Replace the list with ${units.length} ${c.unitWord.toLowerCase()}s?`)) return;
           update({ ...state, units });
         }}
       >
-        Create {s.unitWord.toLowerCase()}s
+        Create {c.unitWord.toLowerCase()}s
       </Button>
     </Paper>
   );
@@ -380,7 +504,7 @@ function LayoutGenerator({ state, update }: Props) {
 // ---------------------------------------------------------------------------
 
 function Records({ state, update }: Props) {
-  const s = state.settings;
+  const s = state.config;
   const now = new Date();
   const months = monthsBetween(s.startMonth, monthOf(now));
   const grid = useMemo(
@@ -400,7 +524,7 @@ function Records({ state, update }: Props) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${s.name.replace(/\s+/g, "-")}-receipts-${monthOf(now)}.csv`;
+    a.download = `${state.name.replace(/\s+/g, "-")}-receipts-${monthOf(now)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };

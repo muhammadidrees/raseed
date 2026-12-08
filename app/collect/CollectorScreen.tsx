@@ -26,7 +26,6 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import {
-  KIND_LABEL,
   encodeReceipt,
   formatMoney,
   monthLabel,
@@ -96,7 +95,7 @@ export function CollectorScreen() {
       <Group justify="space-between" align="flex-start" mb="xs">
         <Box>
           <Text size="sm" c="dimmed">
-            {state.settings.name}
+            {state.name}
           </Text>
           <Text fz={28} fw={800} lh={1.1}>
             {monthLabel(monthOf(now), "long")}
@@ -130,7 +129,7 @@ export function CollectorScreen() {
       {hasFloors && (
         <>
           <Text size="sm" c="dimmed" mb={6}>
-            منزل · Floor
+            {state.config.groupWord}
           </Text>
           <SimpleGrid cols={5} spacing="xs" mb="lg">
             {groups.map((g) => {
@@ -293,7 +292,7 @@ function CollectSheet({
   onClose: () => void;
   onRecord: (amount: number, mode: "cash" | "bank") => { state: CollectState; payment: Payment };
 }) {
-  const cur = state.settings.currency;
+  const cur = state.config.currency;
   const [mode, setMode] = useState<"cash" | "bank">("cash");
   const [custom, setCustom] = useState<string | null>(null);
   const [done, setDone] = useState<{ state: CollectState; payment: Payment } | null>(null);
@@ -321,7 +320,7 @@ function CollectSheet({
           {formatMoney(p.amount, cur)}
         </Text>
         <Text fz={22} fw={700}>
-          {state.settings.unitWord} {status.unit.label} · {receiptNoLabel(p.receiptNo)}
+          {state.config.unitWord} {status.unit.label} · {receiptNoLabel(p.receiptNo)}
         </Text>
         <Button
           component="a"
@@ -339,7 +338,7 @@ function CollectSheet({
         </Button>
         {!status.unit.phone && (
           <Text size="sm" c="dimmed" ta="center">
-            No number saved for this {state.settings.unitWord.toLowerCase()} — WhatsApp will ask
+            No number saved for this {state.config.unitWord.toLowerCase()} — WhatsApp will ask
             who to send it to.
           </Text>
         )}
@@ -394,12 +393,12 @@ function CollectSheet({
                       {monthLabel(month)}
                     </Text>
                     {lines.map((l) => (
-                      <Group key={l.kind} justify="space-between" py={4} wrap="nowrap">
+                      <Group key={l.ruleId} justify="space-between" py={4} wrap="nowrap">
                         <Group gap="sm" wrap="nowrap">
                           <Text fz={28} lh={1}>
-                            {KIND_LABEL[l.kind].icon}
+                            {l.icon}
                           </Text>
-                          <Text fz={18}>{KIND_LABEL[l.kind].ur}</Text>
+                          <Text fz={18}>{l.name}</Text>
                         </Group>
                         <Text fz={24} fw={700}>
                           {Math.round(l.amount).toLocaleString("en-PK")}
