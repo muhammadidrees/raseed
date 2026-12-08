@@ -52,6 +52,16 @@ Why: Raseed was built as a contractor-invoice tool that keeps data in the browse
    all of it defined in code: infra/ (AWS CDK, TypeScript) — `cdk deploy` / `cdk destroy`
 ```
 
+Three layers — only the top one knows what kind of organization it is:
+
+| Layer | Contents | Used by |
+|---|---|---|
+| **Platform** | Organizations, members and roles, sign-in (passwords + device QR), **locked documents** (snapshot, hash, chain, status events, PDF), audit trail, file storage, spending guards | Every Raseed product |
+| **Collect module** | Payers ("units"), groups, categories, charge rules, ledger, handovers, reports | Anything with recurring dues: buildings, committees (BC), academies, mosques, van services, gyms, clubs |
+| **Templates** | Words and defaults: "Flat / Floor", "Member / Round", "Student / Class"; example rules | Setup wizard only |
+
+No table or API endpoint is building-specific; "flat" and "floor" are just labels an org picks. A future product (e.g. one-off shop receipts, or locked invoices) adds a module on top of the same platform layer.
+
 Why this shape:
 
 - **Database is private.** Only the Lambda can reach it. Letting Vercel connect straight to RDS would mean either opening Postgres to the whole internet or paying Vercel $100/month per project for static IPs to allowlist. An API inside AWS avoids both.
