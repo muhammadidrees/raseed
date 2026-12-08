@@ -210,8 +210,10 @@ Tell them the new password and to change it at `/admin/account`.
 
 Goal: a generic, paperless receipt book for any recurring collection (apartment maintenance, committees, tuition…), multi-tenant on the existing `organizations` / `organization_members` model.
 
+**Read [`docs/collect/DESIGN.md`](docs/collect/DESIGN.md) first** — users, outputs, behaviour, edge cases, the ledger model, and the phased plan. It supersedes the storage approach below.
+
 - **Engine** — `lib/collection.ts`, pure TS, runs in browser and server actions. Nothing use-specific is hard-coded: each org's `CollectConfig` defines `categories`, `charges` (rules: `fixed` | `by_category` | `per_count`), and an optional `lateFee`. Units pick a category and per-rule counts. Late fees: a month that isn't fully paid by `afterDay` gets the fee; payments always settle oldest dues first; overpayment becomes advance. `parseCollectConfig` safely parses the jsonb config.
-- **Schema** — `supabase/migrations/20261208000000_collect.sql` (**written and tested on a throwaway Postgres, NOT yet applied to the live project**). Adds role `collector`; tables `collect_settings` (config jsonb + receipt counter), `collect_units`, `collect_payments` (immutable; only via `record_collect_payment()`, cancel via `void_collect_payment()`), `collect_late_fee_waivers`; `get_public_receipt(token)` for the public receipt page. Admins = owner/editor; collectors can only read + record.
+- **Schema** — `supabase/migrations/20261208000000_collect.sql` (**superseded — do not apply**; its RLS/role approach carries over to the ledger schema). Adds role `collector`; tables `collect_settings` (config jsonb + receipt counter), `collect_units`, `collect_payments` (immutable; only via `record_collect_payment()`, cancel via `void_collect_payment()`), `collect_late_fee_waivers`; `get_public_receipt(token)` for the public receipt page. Admins = owner/editor; collectors can only read + record.
 - **Prototype UI** — `app/collect/` still runs on **localStorage** (`raseed.collect.v3`, example 72-flat building). Next: move it to `/c/{slug}` (collector), `/admin/o/{slug}/collect` (admin) and `/r/{token}` (receipt) backed by the tables above; QR sign-in for collectors; installable PWA.
 - Rule: everything configurable lives in admin setup; the collector screen only confirms an amount the app computed.
 

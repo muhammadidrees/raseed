@@ -10,7 +10,10 @@
 -- same TypeScript code in a server action; the database guarantees tenancy,
 -- immutability of receipts and gap-free receipt numbers per organization.
 --
--- NOT YET APPLIED — review before running on the live project.
+-- NOT YET APPLIED — DO NOT APPLY. Superseded by the ledger model in
+-- docs/collect/DESIGN.md §3 (effective-dated rules, charge/adjustment
+-- entries, handovers). Kept as a reference for the RLS/role approach, which
+-- was tested on a throwaway Postgres and carries over.
 
 -- ---------------------------------------------------------------------------
 -- Roles
