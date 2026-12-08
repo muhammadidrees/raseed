@@ -63,6 +63,7 @@ export function shareHref(state: CollectState, p: Payment): string {
 export function CollectorScreen() {
   const { state, update } = useCollectStore();
   const [openUnit, setOpenUnit] = useState<string | null>(null);
+  const [floor, setFloor] = useState<string | null>(null);
   const now = new Date();
 
   const statuses = useMemo(
@@ -80,6 +81,15 @@ export function CollectorScreen() {
 
   const paidCount = statuses.filter((s) => s.current === "paid").length;
   const selected = statuses.find((s) => s.unit.id === openUnit) ?? null;
+
+  // Buildings with floors: pick the floor first, then its flats. Default to
+  // the first floor that still has someone to collect from.
+  const groups = [...new Set(statuses.map((s) => s.unit.group ?? ""))];
+  const hasFloors = groups.length > 1;
+  const owing = (s: UnitStatus) => s.totalDue > 0;
+  const activeFloor =
+    floor ?? groups.find((g) => statuses.some((s) => (s.unit.group ?? "") === g && owing(s))) ?? groups[0];
+  const visible = hasFloors ? statuses.filter((s) => (s.unit.group ?? "") === activeFloor) : statuses;
 
   return (
     <Container size={560} px="sm" py="md">
@@ -117,8 +127,68 @@ export function CollectorScreen() {
         </Text>
       </Group>
 
-      <SimpleGrid cols={{ base: 3, xs: 4 }} spacing="sm">
-        {statuses.map((s) => (
+      {hasFloors && (
+        <>
+          <Text size="sm" c="dimmed" mb={6}>
+            منزل · Floor
+          </Text>
+          <SimpleGrid cols={5} spacing="xs" mb="lg">
+            {groups.map((g) => {
+              const left = statuses.filter((s) => (s.unit.group ?? "") === g && owing(s)).length;
+              const active = g === activeFloor;
+              return (
+                <UnstyledButton
+                  key={g}
+                  onClick={() => setFloor(g)}
+                  aria-label={`Floor ${g}`}
+                  style={{
+                    position: "relative",
+                    height: 58,
+                    borderRadius: 12,
+                    border: `3px solid ${active ? "#1a1b1e" : left ? COLORS.unpaid.border : COLORS.paid.border}`,
+                    background: active ? "#1a1b1e" : left ? "white" : COLORS.paid.bg,
+                    color: active ? "white" : "#1a1b1e",
+                    fontSize: 26,
+                    fontWeight: 800,
+                    textAlign: "center",
+                  }}
+                >
+                  {g}
+                  {left > 0 ? (
+                    <Box
+                      style={{
+                        position: "absolute",
+                        top: -8,
+                        right: -6,
+                        background: COLORS.unpaid.border,
+                        color: "white",
+                        borderRadius: 999,
+                        minWidth: 22,
+                        height: 22,
+                        fontSize: 12,
+                        lineHeight: "22px",
+                        padding: "0 5px",
+                      }}
+                    >
+                      {left}
+                    </Box>
+                  ) : (
+                    <IconCheck
+                      size={16}
+                      stroke={3}
+                      color={active ? "white" : COLORS.paid.border}
+                      style={{ position: "absolute", top: 3, right: 4 }}
+                    />
+                  )}
+                </UnstyledButton>
+              );
+            })}
+          </SimpleGrid>
+        </>
+      )}
+
+      <SimpleGrid cols={hasFloors ? 2 : { base: 3, xs: 4 }} spacing="sm">
+        {visible.map((s) => (
           <UnitButton key={s.unit.id} status={s} onClick={() => setOpenUnit(s.unit.id)} />
         ))}
       </SimpleGrid>

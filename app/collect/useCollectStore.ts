@@ -8,7 +8,7 @@ import { exampleState, type CollectState } from "@/lib/collection";
  * A real version must store this on the server (Supabase) — a collector's
  * records can't disappear when a phone is reset.
  */
-const KEY = "raseed.collect.v1";
+const KEY = "raseed.collect.v2";
 
 export function useCollectStore() {
   const [state, setState] = useState<CollectState | null>(null);

@@ -21,8 +21,8 @@
 | `/admin/account` | Change password (and view email) |
 | `/admin/demo` | Public demo of the template editor — same 2-column form + live preview, but saves to `localStorage` only. No auth. Linked from landing page hero CTA + footer. |
 | `/demo` | Public contractor view that reads the demo template from `localStorage`. Mirrors `/{slug}` for prospects. |
-| `/collect` | **Raseed Collect prototype** — collector (chowkidar) screen for recurring dues: big flat-number grid (green paid / orange partial / red unpaid), tap → amount computed from rules → ✓ → WhatsApp receipt. Urdu labels + icons, no typing except the optional number pad. |
-| `/collect/setup` | Committee setup for Collect: flat types & amounts, parking per car, late fee + due day, flats list (type, cars, WhatsApp no.), who-has-paid grid, waive late fees, cancel receipts, CSV export. |
+| `/collect` | **Raseed Collect prototype** — collector (chowkidar) screen for recurring dues: floor picker (1–9, red count of flats still owing) then that floor’s flats as a big grid (green paid / orange partial / red unpaid), tap → amount computed from rules → ✓ → WhatsApp receipt. Urdu labels + icons, no typing except the optional number pad. |
+| `/collect/setup` | Committee setup for Collect: building layout generator (floors × flats per floor → 101–908, type per position), flat types & amounts, parking per car, late fee + due day, flats list (type, cars, WhatsApp no.), who-has-paid grid, waive late fees, cancel receipts, CSV export. |
 | `/collect/r?d=…` | Public receipt page. The whole receipt is encoded in the link so residents can open it from WhatsApp on any phone. |
 
 ## Privacy / product rule

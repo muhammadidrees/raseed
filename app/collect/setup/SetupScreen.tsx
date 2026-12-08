@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ActionIcon,
@@ -33,6 +33,7 @@ import {
 } from "@tabler/icons-react";
 import {
   formatMoney,
+  generateUnits,
   monthBreakdown,
   monthLabel,
   monthOf,
@@ -232,11 +233,13 @@ function Units({ state, update }: Props) {
   const typeOptions = s.unitTypes.map((t) => ({ value: t.id, label: `${t.name} (${formatMoney(t.amount, s.currency)})` }));
   return (
     <Stack>
+      <LayoutGenerator state={state} update={update} />
       <ScrollArea>
         <Table miw={720} verticalSpacing="xs">
           <Table.Thead>
             <Table.Tr>
               <Table.Th>{s.unitWord}</Table.Th>
+              <Table.Th>Floor</Table.Th>
               <Table.Th>Type</Table.Th>
               <Table.Th>Cars</Table.Th>
               <Table.Th>Resident</Table.Th>
@@ -249,6 +252,9 @@ function Units({ state, update }: Props) {
               <Table.Tr key={u.id}>
                 <Table.Td w={90}>
                   <TextInput value={u.label} onChange={(e) => setUnit(i, { label: e.currentTarget.value })} />
+                </Table.Td>
+                <Table.Td w={70}>
+                  <TextInput value={u.group ?? ""} onChange={(e) => setUnit(i, { group: e.currentTarget.value })} />
                 </Table.Td>
                 <Table.Td w={220}>
                   <Select data={typeOptions} value={u.typeId} allowDeselect={false} onChange={(v) => v && setUnit(i, { typeId: v })} />
@@ -295,6 +301,79 @@ function Units({ state, update }: Props) {
         Add {s.unitWord.toLowerCase()}
       </Button>
     </Stack>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+/** Set up a whole floor-numbered building at once: 101–108, 201–208, … */
+function LayoutGenerator({ state, update }: Props) {
+  const s = state.settings;
+  const [floors, setFloors] = useState(9);
+  const [perFloor, setPerFloor] = useState(8);
+  const [typeAt, setTypeAt] = useState<string[]>(() =>
+    Array.from({ length: 8 }, (_, i) => (i === 3 || i === 4 ? "small" : "big")),
+  );
+  const typeName = (id: string) => s.unitTypes.find((t) => t.id === id)?.name ?? "?";
+  const cycle = (i: number) => {
+    const ids = s.unitTypes.map((t) => t.id);
+    const next = [...typeAt];
+    next[i] = ids[(ids.indexOf(next[i]) + 1) % ids.length];
+    setTypeAt(next);
+  };
+  const positions = Array.from({ length: perFloor }, (_, i) => typeAt[i] ?? s.unitTypes[0]?.id ?? "");
+  const example = (p: number) => `1${String(p).padStart(2, "0")}`;
+
+  return (
+    <Paper withBorder radius="md" p="md">
+      <Text fw={600}>Building layout</Text>
+      <Text size="sm" c="dimmed" mb="sm">
+        Creates {floors * perFloor} {s.unitWord.toLowerCase()}s numbered 101–{floors}
+        {String(perFloor).padStart(2, "0")}. Existing cars, names and numbers are kept.
+      </Text>
+      <Group align="flex-end" mb="sm">
+        <NumberInput label="Floors" min={1} max={40} w={100} value={floors} onChange={(v) => setFloors(Math.max(1, Number(v) || 1))} />
+        <NumberInput
+          label={`${s.unitWord}s per floor`}
+          min={1}
+          max={30}
+          w={140}
+          value={perFloor}
+          onChange={(v) => setPerFloor(Math.max(1, Number(v) || 1))}
+        />
+      </Group>
+      <Text size="sm" mb={6}>
+        Type of each position (tap to change) — same on every floor:
+      </Text>
+      <Group gap="xs" mb="md">
+        {positions.map((t, i) => (
+          <Button
+            key={i}
+            size="xs"
+            variant={t === s.unitTypes[0]?.id ? "light" : "filled"}
+            onClick={() => cycle(i)}
+            title={typeName(t)}
+          >
+            {example(i + 1)} · {typeName(t)}
+          </Button>
+        ))}
+      </Group>
+      <Button
+        onClick={() => {
+          const units = generateUnits({ floors, perFloor, typeAt: positions, existing: state.units });
+          const dropped = state.units.filter((u) => !units.some((x) => x.id === u.id));
+          const withReceipts = dropped.filter((u) => state.payments.some((p) => p.unitId === u.id));
+          if (withReceipts.length > 0) {
+            alert(`Can't remove ${withReceipts.map((u) => u.label).join(", ")} — they have receipts.`);
+            return;
+          }
+          if (!confirm(`Replace the ${s.unitWord.toLowerCase()} list with ${units.length} ${s.unitWord.toLowerCase()}s?`)) return;
+          update({ ...state, units });
+        }}
+      >
+        Create {s.unitWord.toLowerCase()}s
+      </Button>
+    </Paper>
   );
 }
 

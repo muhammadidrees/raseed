@@ -17,6 +17,8 @@ export type Unit = {
   id: string;
   /** What the collector sees on the big button, e.g. "B-12". */
   label: string;
+  /** Floor / block the unit belongs to — the collector picks this first. */
+  group?: string;
   typeId: string;
   /** Number of cars / parking slots billed monthly. */
   parking: number;
@@ -380,13 +382,49 @@ export function paymentsCsv(state: CollectState): string {
 }
 
 // ---------------------------------------------------------------------------
+// Building layout generator
+// ---------------------------------------------------------------------------
+
+/**
+ * Generate units for a floor-numbered building: floor 1 → 101, 102, …;
+ * floor 2 → 201, … `typeAt[i]` is the type of position i+1 on every floor.
+ * Existing units with the same label keep their id, cars, phone and name, so
+ * regenerating never breaks the link to past receipts.
+ */
+export function generateUnits(opts: {
+  floors: number;
+  perFloor: number;
+  typeAt: string[];
+  existing?: Unit[];
+}): Unit[] {
+  const { floors, perFloor, typeAt, existing = [] } = opts;
+  const out: Unit[] = [];
+  for (let f = 1; f <= floors; f++) {
+    for (let p = 1; p <= perFloor; p++) {
+      const label = `${f}${String(p).padStart(2, "0")}`;
+      const prev = existing.find((u) => u.label === label);
+      out.push({
+        id: prev?.id ?? `u${label}`,
+        label,
+        group: String(f),
+        typeId: typeAt[p - 1] ?? typeAt[0],
+        parking: prev?.parking ?? 0,
+        phone: prev?.phone,
+        residentName: prev?.residentName,
+      });
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // Example building (placeholder numbers until real ones arrive)
 // ---------------------------------------------------------------------------
 
 export function exampleState(today = new Date()): CollectState {
   const cur = monthOf(today);
   const settings: CollectSettings = {
-    name: "Example Apartments",
+    name: "Our Building",
     unitWord: "Flat",
     currency: "Rs",
     startMonth: addMonths(cur, -2),
@@ -398,17 +436,13 @@ export function exampleState(today = new Date()): CollectState {
     dueDay: 10,
     lateFee: 500,
   };
-  const units: Unit[] = [];
-  for (const block of ["A", "B"]) {
-    for (let i = 1; i <= 8; i++) {
-      units.push({
-        id: `${block}${i}`,
-        label: `${block}-${i}`,
-        typeId: i <= 4 ? "small" : "big",
-        parking: i % 3 === 0 ? 2 : i % 2 === 0 ? 1 : 0,
-      });
-    }
-  }
+  // Real layout: 9 floors × 8 flats (101–908); positions 4 and 5 are small.
+  // Car counts are PLACEHOLDERS — set the real ones per flat in setup.
+  const typeAt = ["big", "big", "big", "small", "small", "big", "big", "big"];
+  const units = generateUnits({ floors: 9, perFloor: 8, typeAt }).map((u, i) => ({
+    ...u,
+    parking: u.typeId === "small" ? (i % 4 === 0 ? 1 : 0) : i % 5 === 0 ? 2 : i % 3 === 0 ? 0 : 1,
+  }));
   let state: CollectState = { settings, units, payments: [], waivedLateFees: [] };
 
   // Some history: most flats paid the two previous months on time; a few didn't.
@@ -416,7 +450,7 @@ export function exampleState(today = new Date()): CollectState {
     const [y, mo] = m.split("-").map(Number);
     return new Date(y, mo - 1, d, 11, 0, 0);
   };
-  const behind = new Set(["A3", "B7"]); // still owe an older month
+  const behind = new Set(["u304", "u702", "u805"]); // still owe an older month
   for (const m of [addMonths(cur, -2), addMonths(cur, -1)]) {
     for (const u of units) {
       if (behind.has(u.id) && m === addMonths(cur, -1)) continue;
@@ -426,11 +460,13 @@ export function exampleState(today = new Date()): CollectState {
   }
   // This month: a handful already paid.
   if (today.getDate() >= 2) {
-    for (const id of ["A1", "A2", "A5", "B1", "B4", "B6"]) {
+    const paidEarly = ["u101", "u102", "u103", "u105", "u106", "u107", "u108", "u201", "u204", "u206",
+      "u302", "u401", "u402", "u403", "u404", "u405", "u406", "u407", "u408", "u503", "u608", "u901"];
+    for (const id of paidEarly) {
       const u = units.find((x) => x.id === id)!;
       const at = day(cur, 1);
       const amt = unitStatus(u, state, at).totalDue;
-      if (amt > 0) state = recordPayment(state, u.id, amt, id === "B6" ? "bank" : "cash", at).state;
+      if (amt > 0) state = recordPayment(state, u.id, amt, id === "u206" ? "bank" : "cash", at).state;
     }
   }
   return state;
