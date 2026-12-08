@@ -106,7 +106,8 @@ Approximate for `ap-south-1`, Dec 2026; confirm with the AWS Pricing Calculator.
 | Bastion `t4g.nano` — only while you use it | ≈ $0 |
 | **Total** | **≈ $15–20, flat** |
 
-- New AWS accounts get up to $100–200 in credits and a free plan that includes a micro RDS instance, which covers the first months.
+- The AWS account already exists, so new-account credits don't apply. Apply for **AWS Activate Founders** (self-funded startups, existing paid account is fine, needs a company website — raseedhq.com): $1,000 in credits, which is years of this setup. Lambda/API Gateway always-free allowances apply to any account, so without credits the real bill is just RDS.
+- Nothing is deployed until the first building goes live; development uses a local Postgres in Docker ($0).
 - After a few months of steady use, a 1-year reserved RDS instance cuts the biggest line by roughly a third.
 - Growth path: more buildings mostly means more rows, not more servers. A `db.t4g.small` (roughly double) handles far more than the first hundred buildings.
 
