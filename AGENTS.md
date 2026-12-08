@@ -21,6 +21,9 @@
 | `/admin/account` | Change password (and view email) |
 | `/admin/demo` | Public demo of the template editor — same 2-column form + live preview, but saves to `localStorage` only. No auth. Linked from landing page hero CTA + footer. |
 | `/demo` | Public contractor view that reads the demo template from `localStorage`. Mirrors `/{slug}` for prospects. |
+| `/collect` | **Raseed Collect prototype** — collector (chowkidar) screen for recurring dues: big flat-number grid (green paid / orange partial / red unpaid), tap → amount computed from rules → ✓ → WhatsApp receipt. Urdu labels + icons, no typing except the optional number pad. |
+| `/collect/setup` | Committee setup for Collect: flat types & amounts, parking per car, late fee + due day, flats list (type, cars, WhatsApp no.), who-has-paid grid, waive late fees, cancel receipts, CSV export. |
+| `/collect/r?d=…` | Public receipt page. The whole receipt is encoded in the link so residents can open it from WhatsApp on any phone. |
 
 ## Privacy / product rule
 
@@ -202,6 +205,13 @@ Tell them the new password and to change it at `/admin/account`.
 ## Commands
 
 - `pnpm dev` / `pnpm build` / `pnpm lint`
+
+## Raseed Collect (prototype)
+
+- Logic is pure and tested-by-script in `lib/collection.ts` (charges, late fees, oldest-first allocation, advances, receipts, CSV). UI in `app/collect/`.
+- **Prototype storage is localStorage** (`raseed.collect.v1`, seeded with an example building). Must move to Supabase before any real building uses it — a collector's records can't live only on one phone.
+- Receipt links are self-contained (base64url JSON in `?d=`), so they're not tamper-proof yet; the server version should store receipts and link by id.
+- Rules live in setup; the collector screen only confirms an amount the app computed. Keep it that way.
 
 ## Open follow-ups
 
