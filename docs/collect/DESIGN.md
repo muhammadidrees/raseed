@@ -293,12 +293,12 @@ Record: could they do it unaided? where did they hesitate? what words did they u
 | Phase | Goal | Contents | Done when |
 |---|---|---|---|
 | **0 — Validate** | Learn from real users | Prototype test (§11), real numbers | Collector completes tasks 1–3 unaided |
-| **1a — Foundations** | Make Raseed ready for money data | Server layer, auth/role helpers, migration runner, tests + CI, fixes from [`ARCHITECTURE.md`](../ARCHITECTURE.md) §4, org home page with modules, members page | Typecheck, tests and build green in CI; existing invoice flow unchanged |
+| **1a — Foundations** | A real backend on AWS | Steps 1–5 of [`ARCHITECTURE.md`](../ARCHITECTURE.md) §4: CDK infra (RDS, Lambda API, Cognito, S3), API skeleton, migrations, ledger + locked documents, tests + CI | `cdk deploy` creates everything; SQL and API tests green in CI |
 | **1b — One real building** | Replace the notepad for one month | Ledger schema; locked receipts (§14); server-side recording; collector QR sign-in; receipts + statements by token; undo; handover; admin dashboard, bank payments, cancel/waive with reason; CSV export; installable on phone. You set the building up by hand. | A full month collected with no notepad; Excel typing replaced by export |
 | **2 — Any organization** | Self-serve | Setup wizard + templates; Excel paste import; opening balances UI; reminders; one-time charges; pause units; offline queue | A second org (committee or another building) sets itself up without you |
 | **3 — Distribution** | Get found | Play Store listing (wrapped web app); landing page in Urdu/English; pricing | First organization you didn't know finds it and uses it |
 
-Phase 1a is roughly 3–4 days; 1b roughly 2–3 weeks. It should not start until Phase 0 says the collector can use the screen.
+Phase 1a is roughly 1–1.5 weeks; 1b roughly 2–3 weeks. It should not start until Phase 0 says the collector can use the screen.
 
 ---
 

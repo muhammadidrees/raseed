@@ -25,82 +25,101 @@ Why: Raseed was built as a contractor-invoice tool that keeps data in the browse
 3. **`pnpm lint` fails.** Needs an `eslint.config.mjs` and `"lint": "eslint ."`.
 4. **`middleware.ts` is deprecated** in Next 16 (rename to `proxy.ts`).
 5. **No migration history.** You can't tell which SQL has been applied to production.
-6. **Free plans aren't fit for real money records.** Vercel Hobby is for non-commercial use only; any paid product must be on Pro. Supabase free projects pause after a week without activity and have no point-in-time recovery.
+6. **Supabase free isn't fit for real money records:** projects pause after a week without activity and have no point-in-time recovery. (Vercel is already on Pro, which allows commercial use.)
 7. **Browser-direct writes can't build a locked ledger safely** — the receipt snapshot, hash and number must be produced in one server-side transaction.
 
-## 3. Target architecture
+## 3. Target architecture (decided 8 Dec 2026)
+
+**Frontend on Vercel Pro (already paid). Backend fully on AWS, owned by us. No Neon, no Supabase for new work.**
 
 ```
- Phone / laptop browser  (Next.js pages; installable PWA for collectors)
-        │   server actions + route handlers only — no direct DB access for Collect
-        ▼
- Next.js server (Node runtime)          lib/server/*
-   ├─ auth.ts     getUser(), requireOrgRole(org, role)   ← the only file that knows the auth provider
-   ├─ db.ts       calls SQL functions as the signed-in user
-   ├─ storage.ts  S3-compatible API (receipt PDFs)
-   └─ pdf.ts      renders a receipt from its frozen snapshot
-        │
-        ▼
- PostgreSQL  — plain SQL: tables, RLS, functions; only extension: pgcrypto
-   ├─ organizations, organization_members (roles: owner, admin, collector)
-   ├─ invoice_templates (unchanged)
-   ├─ collect_* ledger tables
-   └─ documents + document_events (locked, hashed, chained — DESIGN.md §14)
+ Phone / laptop browser
+   │  Next.js pages on Vercel Pro (UI only; no database access)
+   │  HTTPS + JWT
+   ▼
+ ┌──────────────────────── AWS, ap-south-1 (Mumbai) ─────────────────────────┐
+ │ API Gateway (HTTP API)  ── JWT authorizer ──  Cognito user pool (admins)  │
+ │   │  throttled                                                            │
+ │   ▼                                                                       │
+ │ Lambda: raseed-api (Node 22, TypeScript, Hono)   reserved concurrency 10  │
+ │   │  inside the VPC, private subnets, no internet access needed           │
+ │   ├────────► RDS PostgreSQL db.t4g.micro (private, encrypted, backups)    │
+ │   └────────► S3 (VPC gateway endpoint, free): receipt PDFs, Object Lock   │
+ │                                                                           │
+ │ Parameter Store: DB password, signing keys   ·  CloudWatch logs (14 days) │
+ │ AWS Budgets + Cost Anomaly Detection: email at $10 / $20 / $30            │
+ └───────────────────────────────────────────────────────────────────────────┘
+   all of it defined in code: infra/ (AWS CDK, TypeScript) — `cdk deploy` / `cdk destroy`
 ```
 
-Rules that keep it **portable**:
+Why this shape:
 
-1. **Plain Postgres.** Only `pgcrypto`. No Supabase Edge Functions, Realtime or Storage-specific APIs. Storage goes through the S3 API (Supabase Storage speaks it; on AWS it *is* S3).
-2. **All money writes are SQL functions** (`record_payment`, `cancel_document`, `confirm_handover`, …). Supabase calls them through RPC; on RDS the same functions are called with `SELECT …`. The logic doesn't move.
-3. **One identity hook in SQL.** Policies and functions call our own `app.current_user_id()`, never `auth.uid()` directly. On Supabase it returns `auth.uid()`; on AWS the server runs `SET LOCAL app.user_id = …` per request and the function reads that. One function changes on migration.
-4. **One identity hook in TypeScript** (`lib/server/auth.ts`). Pages never import the Supabase auth client.
-5. **Collectors don't use Supabase Auth at all.** They sign in by scanning a QR the admin shows; that creates a device token in our own table. Portable by design, and nicer for someone who can't type a password.
-6. **Migrations are plain `.sql` files** run in order by a small script that records them in a `schema_migrations` table. Same script against Supabase or RDS.
-7. **Next.js stays standard** (no Vercel-only features beyond analytics), so it can run on Vercel, AWS Amplify Hosting, Lambda via OpenNext/SST, or a container.
+- **Database is private.** Only the Lambda can reach it. Letting Vercel connect straight to RDS would mean either opening Postgres to the whole internet or paying Vercel $100/month per project for static IPs to allowlist. An API inside AWS avoids both.
+- **Fixed, predictable bill.** The only always-on part is one small RDS instance at a fixed price. Everything else is per request and effectively free at this size. Nothing here can scale itself into a big bill: the Lambda has a concurrency cap, API Gateway is throttled, there's **no NAT gateway** (the classic surprise AWS charge), no RDS Proxy, log retention is capped, storage autoscaling has a maximum, and budget alarms email you early.
+- **One backend for every client.** The Vercel site, the collector PWA and a future Play Store app all call the same API.
+- **Learnable and reproducible.** Every resource lives in `infra/` as CDK code; you can read, change, tear down and recreate it.
 
-What a move to AWS then looks like: `pg_dump` → RDS; copy files to S3; swap `app.current_user_id()` and `lib/server/auth.ts`; deploy the app. Realistically a weekend plus testing, not a rewrite.
+Pieces:
 
-**Admin passwords on a move:** Supabase stores bcrypt hashes in `auth.users`. A self-hosted auth library on our own Postgres can keep using them (nobody resets). AWS Cognito cannot import hashes directly — it needs a migration trigger or a one-time reset. With a handful of admins either is fine; decide at move time.
-
-## 4. Changes to make before Collect's server version (Phase 1a)
-
-| # | Change | Why |
+| Piece | Choice | Notes |
 |---|---|---|
-| 1 | `lib/server/` layer (auth, db, storage) and `app.current_user_id()` | Portability; required for locked receipts |
-| 2 | Migration runner + `schema_migrations` | Know what's applied; same on Supabase and RDS |
-| 3 | Roles: owner / admin / collector; tighten org-update and template-delete policies to owners/admins | Problem 1 |
-| 4 | Exact slug match | Problem 2 |
-| 5 | ESLint config, `vitest` for `lib/` (collection engine, pre-send check), GitHub Actions: typecheck + test + build | Money code needs tests; problem 3 |
-| 6 | Rename `middleware.ts` → `proxy.ts` | Problem 4 |
-| 7 | Org home `/admin/o/{slug}` with module cards (Invoices, Collect) and a Members page (list, add admin, add collector by QR) | "Same product"; ends hand-made SQL for every person |
-| 8 | Hosting plan decision (§5) before the first real building goes live | Problem 6 |
+| Database | RDS PostgreSQL 17, `db.t4g.micro`, single-AZ, 20 GB gp3, encrypted, 7-day automated backups + point-in-time restore, deletion protection | Plain SQL: tables, row-level security, functions; only extension `pgcrypto`. Upgrade to a larger instance or Multi-AZ later with a setting change. |
+| API | One Lambda running [Hono](https://hono.dev) behind API Gateway HTTP API | Same code runs locally with `node` for development. Shares `lib/collection.ts` with the frontend. DB pool of 1–2 connections per Lambda; with a cap of 10 concurrent Lambdas the micro instance is never exhausted. |
+| Admin sign-in | Cognito user pool (email + password) | Free at this size. Handles password hashing, lockout and "forgot password" (emails via SES). API Gateway checks the token before the Lambda runs. |
+| Collector sign-in | Our own device tokens | Admin shows a QR; the phone gets a long random token, stored hashed in Postgres, revocable per device. No password for someone who can't type. |
+| Who can do what | Postgres row-level security + SQL functions | The Lambda runs each request in a transaction with `SET LOCAL app.user_id / app.org_id`; policies read `app.current_user_id()`. A bug in the API still can't read another org's data. |
+| Files | S3 bucket with **Object Lock** (must be on from creation) | Receipt PDFs are write-once; DESIGN.md §14. |
+| Secrets | SSM Parameter Store (SecureString) | Free, unlike Secrets Manager's $0.40/secret. |
+| Migrations | Plain `.sql` files + `schema_migrations` table, run by a small migration Lambda during `cdk deploy` | Nothing pasted by hand; always know what's applied. |
+| DB access for you | Session Manager port-forward through a `t4g.nano` you start only when needed (≈ $0 when stopped) | Lets you use `psql`/TablePlus on the private DB without opening it to the internet. |
+| Region | `ap-south-1` Mumbai; Vercel functions pinned to `bom1` | Closest full AWS region to Pakistan. |
 
-None of these change what contractors see in the invoice tool.
+**Existing invoice tool:** keeps working on Supabase until its few tables (orgs, members, templates, waitlist, feedback) are moved to RDS and its pages switched to the API — a small, separate step after Collect is live. Contractor data still stays in the browser either way.
 
-## 5. Hosting cost — honest numbers
+**Admin passwords on the move:** Cognito can't import Supabase's password hashes, so existing admins (today: you) set a new password once. Fine at this size.
 
-Approximate, Dec 2026; check the AWS calculator for your region (Mumbai `ap-south-1` or Bahrain `me-south-1` are closest to Pakistan and a bit dearer than US regions).
+## 4. Build order (replaces Phase 1a in DESIGN.md)
 
-| Option | Monthly | Notes |
+| # | Step | Why |
 |---|---|---|
-| Now: Supabase free + Vercel Hobby | $0 | Not allowed for commercial use (Vercel); DB pauses when idle (Supabase). Fine for the prototype and the Phase 0 test only. |
-| Supabase Pro + Vercel Pro | ≈ $45 | Least work. Backups, no pausing, commercial use allowed. |
-| **AWS, small** — RDS Postgres `db.t4g.micro` + Next.js on Lambda/Amplify + S3 + Cognito | ≈ $15–25 | RDS micro is ≈ $12/mo plus storage/backups; app hosting and S3 cost cents at this traffic; Cognito is free at this size. New AWS accounts get up to $100–200 in credits, and a free plan that includes a micro RDS instance, which covers the first months. |
-| AWS, cheapest — one Lightsail VM running app + Postgres | ≈ $5–12 | You become the database admin (backups, upgrades, security). Not recommended for other people's money records. |
+| 1 | `infra/` CDK app: VPC (no NAT), RDS, S3 + Object Lock, Cognito, API Gateway, Lambda, budgets | The whole backend, reproducible |
+| 2 | `api/` Hono app: health check, auth middleware (Cognito JWT + collector tokens), `withTenant()` transaction helper | Skeleton every endpoint uses |
+| 3 | Migration runner + first migrations: orgs, members (owner / admin / collector), collector devices, `app.current_user_id()` | Foundation; fixes problems 1 and 5 |
+| 4 | Collect ledger + locked documents migrations (DESIGN.md §3, §14) with SQL tests | The money core |
+| 5 | Tests + CI: vitest for `lib/` and the API, SQL tests against a throwaway Postgres in GitHub Actions; ESLint config | Money code needs tests; problem 3 |
+| 6 | Frontend: org home, members page, collector screen and admin screens calling the API | What people use |
+| 7 | Small fixes in the existing app: exact slug match, `middleware.ts` → `proxy.ts` | Problems 2 and 4 |
 
-### Pay-per-use options (no always-on server)
+You run `cdk deploy` with your own AWS account; the code and docs say exactly what it creates and what it costs.
 
-Raseed's load is tiny: one 72-flat building makes ~100 receipts and ~300 ledger rows a month. Even 100 buildings for 5 years is ~2 million rows — well under 1 GB. So the database should cost what it's used for, not run a server 24/7.
+## 5. Cost — honest numbers
 
-| Option | Cost at this size | Catch |
-|---|---|---|
-| **Neon** (serverless Postgres) | Free plan covers it; paid is per CU-hour + storage | Sleeps after 5 min idle; wakes in under a second. Not AWS-owned, but runs on AWS and is plain Postgres — moving in or out is a `pg_dump`. |
-| **Aurora PostgreSQL serverless** (AWS) | Free plan since Mar 2026 (up to 4 ACU, 1 GiB); paid billed per second from zero | Waking from zero takes seconds (too slow for the first tap at someone's door); keeping it warm costs more than a micro RDS. |
-| Supabase free → Pro | $0 → $25 | Includes auth; free tier pauses after a week idle. |
-| DynamoDB (AWS, pay per request) | ≈ $0 | Not Postgres: no joins or SQL reports, no RLS, sequential receipt numbers and the hash chain need hand-built logic. A rewrite, not a move. |
+Approximate for `ap-south-1`, Dec 2026; confirm with the AWS Pricing Calculator.
+
+| Item | Monthly |
+|---|---|
+| RDS `db.t4g.micro` (on-demand) | ≈ $12–14 |
+| RDS storage 20 GB gp3 + backups (backups free up to DB size) | ≈ $2–3 |
+| Lambda + API Gateway (well under 1M requests) | ≈ $0 (Lambda free tier is permanent) |
+| Cognito (admins only) | $0 |
+| S3 (PDFs ~30 KB each), CloudWatch logs, Parameter Store | < $1 |
+| Bastion `t4g.nano` — only while you use it | ≈ $0 |
+| **Total** | **≈ $15–20, flat** |
+
+- New AWS accounts get up to $100–200 in credits and a free plan that includes a micro RDS instance, which covers the first months.
+- After a few months of steady use, a 1-year reserved RDS instance cuts the biggest line by roughly a third.
+- Growth path: more buildings mostly means more rows, not more servers. A `db.t4g.small` (roughly double) handles far more than the first hundred buildings.
 
 ### Why Postgres and not MongoDB
 
-The "dynamic" parts — each org's charge rules, receipt layouts, the frozen receipt snapshot — are documents, and Postgres stores them as `jsonb` (it already does for `invoice_templates.config`). The **money** parts are not dynamic and need guarantees: one transaction that records the payment, numbers the receipt, hashes it and chains it; unique sequential numbers; sums for "who owes what"; tenant isolation enforced in the database. Postgres does all of that natively. MongoDB can do transactions but has no row-level security, would mean rewriting the existing orgs/templates/auth, and on AWS its native option (DocumentDB) has no free tier and starts around $80/month. MongoDB Atlas's free cluster is fine for size, but then you're on Atlas, not AWS. Cost is not a reason to switch: the expensive thing is an always-on server, and that's a hosting choice, not a database choice.
+The "dynamic" parts — each org's charge rules, receipt layouts, the frozen receipt snapshot — are documents, and Postgres stores them as `jsonb`. The **money** parts need guarantees: one transaction that records the payment, numbers the receipt, hashes it and chains it; unique sequential numbers; sums for "who owes what"; tenant isolation enforced in the database. Postgres does all of that natively. MongoDB has no row-level security, and on AWS its native option (DocumentDB) has no free tier and starts around $80/month. Cost was never the database engine — it's whether a server runs all the time, and here one small fixed-price instance is the whole bill.
 
-**Verdict:** AWS is somewhat cheaper than paid Supabase + Vercel and gives you more control, but it isn't dramatically cheaper at this size, and every hour spent moving is an hour not spent getting a second building. Recommendation: build portably now (§3) and stay on Supabase + Vercel through Phase 0. When the first real building goes live, the cheapest sound setup is **pay-per-use Postgres (Neon, or Aurora's free plan while it lasts) + the app on AWS Lambda/Amplify + S3** — roughly $0–5/month at one building, growing with use instead of a fixed server bill.
+### Options considered and rejected
+
+| Option | Why not |
+|---|---|
+| Neon (pay-per-use Postgres) | Your past bill blew up; usage-based pricing is hard to predict. |
+| Aurora Serverless | Per-second billing, but waking from zero takes seconds and staying warm costs more than a micro RDS. |
+| DynamoDB | Not SQL: reports, numbering and the hash chain would all be hand-built. |
+| Vercel → RDS directly | Needs a public database, or $100/month static IPs on Vercel. |
+| One Lightsail VM with app + Postgres | Cheapest, but you'd be the DBA for other people's money records — no managed backups or point-in-time restore. |
