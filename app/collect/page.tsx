@@ -1,3 +1,4 @@
+import { CollectProvider } from "./CollectProvider";
 import { CollectTheme } from "./CollectTheme";
 import { CollectorScreen } from "./CollectorScreen";
 
@@ -15,7 +16,9 @@ export const viewport = {
 export default function CollectPage() {
   return (
     <CollectTheme>
-      <CollectorScreen />
+      <CollectProvider>
+        <CollectorScreen />
+      </CollectProvider>
     </CollectTheme>
   );
 }

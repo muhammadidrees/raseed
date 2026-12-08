@@ -1,0 +1,115 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Badge, Box, Button, Group, SegmentedControl, Text } from "@mantine/core";
+import { LocalBackend } from "@/lib/collect/local-backend";
+import { monthLabel, type UnitStatus } from "@/lib/collect/ledger";
+import { isAdminRole, type Month } from "@/lib/collect/types";
+import { useCollect } from "./CollectProvider";
+
+export const COLORS = {
+  paid: { bg: "#e6f7ee", border: "#2f9e5b", text: "#1b6b3c" },
+  advance: { bg: "#e7f1ff", border: "#1c7ed6", text: "#164f8a" },
+  partial: { bg: "#fff4e0", border: "#f08c00", text: "#9a5700" },
+  unpaid: { bg: "#ffe9e9", border: "#e03131", text: "#a51d1d" },
+};
+export type Tone = keyof typeof COLORS;
+
+/** Colour of a unit button: green = nothing owed, blue = paid ahead, orange = part paid, red = owes. */
+export function toneOf(s: UnitStatus): Tone {
+  if (s.totalDue === 0) return s.advance > 0 ? "advance" : "paid";
+  return s.current === "partial" ? "partial" : "unpaid";
+}
+
+/** "Nov 2026", or "Old dues" for the opening balance. */
+export function monthTitle(m: Month, kind?: string) {
+  return kind === "opening" ? "پرانا بقایا · Old dues" : monthLabel(m);
+}
+
+export function useTicker(ms = 1000) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), ms);
+    return () => clearInterval(t);
+  }, [ms]);
+  return now;
+}
+
+export function downloadText(filename: string, text: string, type = "text/csv;charset=utf-8") {
+  const blob = new Blob([text], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Proof-of-concept bar: shows that data lives in this browser and lets one
+ * phone play both roles. Hidden entirely with the real (AWS) backend.
+ */
+export function DemoBar() {
+  const { backend, session, refresh } = useCollect();
+  const router = useRouter();
+  if (!(backend instanceof LocalBackend) || !session) return null;
+  const members = backend.demo.members();
+  return (
+    <Box className="no-print" bg="#1a1b1e" c="white" px="sm" py={6}>
+      <Group justify="space-between" gap="xs" wrap="nowrap" maw={1100} mx="auto">
+        <Group gap={6} wrap="nowrap">
+          <Badge color="yellow" variant="filled" size="sm">
+            Demo
+          </Badge>
+          <SegmentedControl
+            size="xs"
+            value={session.member.id}
+            data={members.map((m) => ({
+              value: m.id,
+              label: `${m.role === "collector" ? "👷" : "🧾"} ${m.name}`,
+            }))}
+            onChange={(id) => {
+              backend.demo.actAs(id);
+              refresh();
+              const m = members.find((x) => x.id === id);
+              router.push(m && isAdminRole(m.role) ? "/collect/admin" : "/collect");
+            }}
+          />
+        </Group>
+        <Button
+          size="compact-xs"
+          variant="subtle"
+          color="gray.4"
+          onClick={() => {
+            if (!confirm("Start the demo again with the example building? Everything entered will be lost.")) return;
+            backend.demo.reset();
+            refresh();
+            router.push("/collect");
+          }}
+        >
+          Reset
+        </Button>
+      </Group>
+    </Box>
+  );
+}
+
+export function AdminLink() {
+  const { session } = useCollect();
+  if (!session || !isAdminRole(session.member.role)) return null;
+  return (
+    <Button component={Link} href="/collect/admin" variant="light" size="compact-sm">
+      Admin
+    </Button>
+  );
+}
+
+export function Muted({ children }: { children: React.ReactNode }) {
+  return (
+    <Text size="sm" c="dimmed">
+      {children}
+    </Text>
+  );
+}

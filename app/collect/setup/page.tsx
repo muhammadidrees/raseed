@@ -1,15 +1,6 @@
-import { CollectTheme } from "../CollectTheme";
-import { SetupScreen } from "./SetupScreen";
+import { redirect } from "next/navigation";
 
-export const metadata = {
-  title: "Collection setup — Raseed",
-  robots: { index: false },
-};
-
+/** Old prototype URL — setup now lives in the admin screen. */
 export default function CollectSetupPage() {
-  return (
-    <CollectTheme>
-      <SetupScreen />
-    </CollectTheme>
-  );
+  redirect("/collect/admin");
 }

@@ -21,9 +21,11 @@
 | `/admin/account` | Change password (and view email) |
 | `/admin/demo` | Public demo of the template editor — same 2-column form + live preview, but saves to `localStorage` only. No auth. Linked from landing page hero CTA + footer. |
 | `/demo` | Public contractor view that reads the demo template from `localStorage`. Mirrors `/{slug}` for prospects. |
-| `/collect` | **Raseed Collect prototype** — collector (chowkidar) screen for recurring dues: floor picker (1–9, red count of flats still owing) then that floor’s flats as a big grid (green paid / orange partial / red unpaid), tap → amount computed from rules → ✓ → WhatsApp receipt. Urdu labels + icons, no typing except the optional number pad. |
-| `/collect/setup` | Committee setup for Collect: building layout generator (floors × flats per floor → 101–908, type per position), flat types & amounts, parking per car, late fee + due day, flats list (type, cars, WhatsApp no.), who-has-paid grid, waive late fees, cancel receipts, CSV export. |
-| `/collect/r?d=…` | Public receipt page. The whole receipt is encoded in the link so residents can open it from WhatsApp on any phone. |
+| `/collect` | **Raseed Collect proof of concept** — collector (chowkidar) screen: floor picker (red count of units still owing), unit grid (green paid / orange partial / red unpaid / blue advance), tap → dues by month computed from rules → one green ✓ → done screen with locked-receipt fingerprint, WhatsApp share and a 5-minute Undo. Cash-in-hand chip; bank payments follow the admin's policy. Urdu labels + icons, no typing except the optional number pad. |
+| `/collect/admin` | Collect admin (owner/admin only): Overview (totals, cash with collectors + handovers, bank transfers to confirm, late fees to approve, CSV export, ledger hash-chain check), Who owes (private, printable, reminders, waive with reason), Receipts (search, resend, cancel with reason), Rules (categories, charges, late fee automatic/approval, bank policy), Flats (layout generator, phone, opening balance). |
+| `/collect/setup` | Redirects to `/collect/admin`. |
+| `/collect/r?d=…` | Public receipt page. The locked snapshot + its SHA-256 are encoded in the link; the page re-hashes and shows "fingerprint matches" or a tamper warning. |
+| `/collect/s?d=…` | Public statement page (what a unit owes, by month) — linked from WhatsApp reminders. |
 
 ## Privacy / product rule
 
@@ -212,9 +214,12 @@ Goal: a generic, paperless receipt book for any recurring collection (apartment 
 
 **Read [`docs/collect/DESIGN.md`](docs/collect/DESIGN.md) and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) first** (architecture audit; decided target = Vercel Pro frontend + AWS backend: RDS Postgres, Lambda API, Cognito, S3 Object Lock, CDK; locked/hashed receipts) — users, outputs, behaviour, edge cases, the ledger model, and the phased plan. It supersedes the storage approach below.
 
-- **Engine** — `lib/collection.ts`, pure TS, runs in browser and server actions. Nothing use-specific is hard-coded: each org's `CollectConfig` defines `categories`, `charges` (rules: `fixed` | `by_category` | `per_count`), and an optional `lateFee`. Units pick a category and per-rule counts. Late fees: a month that isn't fully paid by `afterDay` gets the fee; payments always settle oldest dues first; overpayment becomes advance. `parseCollectConfig` safely parses the jsonb config.
-- **Schema** — `supabase/migrations/20261208000000_collect.sql` (**superseded — do not apply**; its RLS/role approach carries over to the ledger schema). Adds role `collector`; tables `collect_settings` (config jsonb + receipt counter), `collect_units`, `collect_payments` (immutable; only via `record_collect_payment()`, cancel via `void_collect_payment()`), `collect_late_fee_waivers`; `get_public_receipt(token)` for the public receipt page. Admins = owner/editor; collectors can only read + record.
-- **Prototype UI** — `app/collect/` still runs on **localStorage** (`raseed.collect.v3`, example 72-flat building). Next: move it to `/c/{slug}` (collector), `/admin/o/{slug}/collect` (admin) and `/r/{token}` (receipt) backed by the tables above; QR sign-in for collectors; installable PWA.
+- **Engine** — `lib/collect/ledger.ts` (pure TS, no I/O; same code will run in the AWS Lambda). Generic: each org's `CollectConfig` (`lib/collect/types.ts`) defines `categories`, `charges` (`fixed` | `by_category` | `per_count`), `lateFee` (mode `automatic` | `approval`) and `bankPayments` policy. Monthly charges are posted lazily and idempotently with the prices in force at posting time; payments settle oldest dues first; overpayment becomes advance; `requestId` makes retries idempotent.
+- **Locked receipts** — `lib/collect/documents.ts` + `sha256.ts`: every receipt is a frozen snapshot (fixed key order) with `contentHash` and a `chainHash` linking it to the previous receipt. Price/template changes never touch issued receipts; cancel/undo is a separate event. See DESIGN.md §14.
+- **Backend contract** — the UI only talks to `CollectBackend` (`lib/collect/backend.ts`). `LocalBackend` (localStorage `raseed.collect.poc.v1`, seeded with the 72-flat example from `lib/collect/example.ts`, plus a demo role switcher) is used unless `NEXT_PUBLIC_COLLECT_API_URL` is set, in which case `HttpBackend` calls the REST API in [`docs/collect/API.md`](docs/collect/API.md). The AWS backend just has to implement that API.
+- **Tests** — `pnpm test` (vitest, `lib/collect/ledger.test.ts`).
+- **Schema** — `supabase/migrations/20261208000000_collect.sql` is **superseded — do not apply**. The real schema will live with the AWS backend (`infra/` + plain SQL migrations), see ARCHITECTURE.md.
+- **Next** — Phase 1a in DESIGN.md: AWS backend (CDK, RDS, Lambda/Hono implementing API.md, Cognito), then routes `/c/{slug}`, `/admin/o/{slug}/collect`, `/r/{token}`; QR sign-in for collectors; installable PWA.
 - Rule: everything configurable lives in admin setup; the collector screen only confirms an amount the app computed.
 
 ## Open follow-ups

@@ -1,0 +1,105 @@
+/**
+ * THE CONTRACT between the Collect UI and whatever stores the data.
+ *
+ * The UI imports only this interface (through `useCollect()`), never a
+ * concrete backend. Two implementations:
+ *   - LocalBackend  (local-backend.ts) — proof of concept, data in this browser.
+ *   - HttpBackend   (http-backend.ts)  — the AWS API (API Gateway + Lambda + RDS).
+ * Switching is one environment variable (NEXT_PUBLIC_COLLECT_API_URL).
+ * Every method maps 1:1 to an HTTP endpoint — see docs/collect/API.md.
+ *
+ * Permissions are enforced BEHIND this interface (in the backend), never only
+ * in the UI.
+ */
+
+import type { StatementSnapshot } from "./documents";
+import type { Dashboard, ReceiptRecord, UnitStatus } from "./ledger";
+import type { CollectConfig, Member, Month, Payment, PaymentMode, Unit } from "./types";
+
+export type Session = {
+  member: Member;
+  org: { id: string; slug: string; name: string };
+};
+
+export type Board = {
+  orgName: string;
+  config: CollectConfig;
+  me: Member;
+  now: string;
+  units: UnitStatus[];
+  /** Cash this collector holds (collected − handed over). */
+  cashInHand: number;
+  collectedToday: number;
+  receiptsToday: number;
+};
+
+export type UnitDetail = {
+  status: UnitStatus;
+  /** Latest receipts first (max 5). */
+  receipts: ReceiptRecord[];
+  pending: Payment[];
+  statement: StatementSnapshot;
+};
+
+export type RecordResult = {
+  payment: Payment;
+  /** null when the payment waits for an admin to check the bank. */
+  receipt: ReceiptRecord | null;
+};
+
+export type CashSummary = {
+  inHand: number;
+  lastHandover: { at: string; amount: number } | null;
+  /** Cash receipts by me since the last handover, newest first. */
+  receipts: ReceiptRecord[];
+};
+
+export type SettingsView = {
+  name: string;
+  config: CollectConfig;
+  units: Unit[];
+  members: Member[];
+  /** Units that have payments and therefore can't be removed. */
+  lockedUnitIds: string[];
+};
+
+export type LedgerCheck = { ok: boolean; problem: string | null; chainHead: string; receipts: number };
+
+export interface CollectBackend {
+  readonly kind: "local" | "http";
+
+  // --- Everyone ------------------------------------------------------------
+  session(): Promise<Session>;
+  board(): Promise<Board>;
+  unit(unitId: string): Promise<UnitDetail>;
+  /** `requestId` is generated once per tap so retries never double-record. */
+  recordPayment(input: { unitId: string; amount: number; mode: PaymentMode; requestId: string }): Promise<RecordResult>;
+  /** Collector's own receipt, within the undo window. */
+  undoReceipt(docId: string): Promise<ReceiptRecord>;
+  cashSummary(): Promise<CashSummary>;
+
+  // --- Admins --------------------------------------------------------------
+  dashboard(): Promise<Dashboard>;
+  defaulters(): Promise<UnitStatus[]>;
+  receipts(): Promise<ReceiptRecord[]>;
+  cancelReceipt(docId: string, reason: string): Promise<ReceiptRecord>;
+  confirmPayment(paymentId: string): Promise<RecordResult>;
+  rejectPayment(paymentId: string, reason: string): Promise<void>;
+  decideLateFees(decisions: { unitId: string; month: Month; apply: boolean }[]): Promise<void>;
+  waiveCharge(chargeId: string, reason: string): Promise<void>;
+  confirmHandover(collectorId: string, amount: number): Promise<void>;
+  settings(): Promise<SettingsView>;
+  saveSettings(input: { name: string; config: CollectConfig; applyToCurrentMonth: boolean }): Promise<void>;
+  saveUnits(units: Unit[]): Promise<void>;
+  exportCsv(): Promise<string>;
+  verifyLedger(): Promise<LedgerCheck>;
+
+  // --- Links (synchronous; depend on how the backend serves documents) -----
+  receiptUrl(record: ReceiptRecord): string;
+  statementUrl(statement: StatementSnapshot, unitId: string): string;
+}
+
+export function newRequestId(): string {
+  const r = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : null;
+  return r ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
