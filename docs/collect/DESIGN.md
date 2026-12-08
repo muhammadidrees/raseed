@@ -1,6 +1,7 @@
 # Raseed Collect — design study
 
-Status: **draft for review** · Dec 2026
+Status: **draft for review** · Dec 2026 · decisions in §13 resolved 8 Dec 2026
+Platform-wide architecture, portability (AWS) and the locked-document model: [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md).
 Scope: what the product is, who uses it, what it produces, how it behaves — before building the server version.
 
 ---
@@ -52,12 +53,16 @@ Getting this right is the most important decision. The prototype computed everyt
   - **Adjustment** (±): waiver, discount, correction — always with a reason and who did it.
 - **Balance** = sum of entries. Allocation for display: payments settle the **oldest** charges first.
 - **Handover** — collector → treasurer cash transfer, confirmed by the treasurer.
+- **Receipt** — a **locked document**: everything printed on it is frozen at the moment it is issued, fingerprinted with a SHA-256 hash and chained to the previous receipt. Changing prices, rules, the flat's resident or the receipt design never changes an issued receipt. It can only gain a status (e.g. **Cancelled**), never be edited. See §14.
+- **Org settings** chosen by the admin during setup (and changeable later, effective from the next month):
+  - **Late fee mode** — *Automatic* (added after the due day, admin can waive) or *Needs approval* (admin reviews a list each month and taps Apply / Skip; until applied, nobody owes it).
+  - **Who can record bank payments** — *Admins only* or *Admins and collectors*. If collectors can, the admin also picks: *issue receipt immediately* or *issue after an admin checks the bank* (default).
 
 Everything the user sees (receipt, statement, grid, report) is a view of this ledger. Nothing is ever deleted; corrections are new entries.
 
 ### When charges appear
 - Monthly charges for month M are created on the **1st of M** (lazily, the first time anyone opens the org that month — idempotent, so no cron is needed).
-- Late fee for month M is created the first time the org is opened **after the due day** if M is not fully paid by then.
+- Late fee for month M: after the due day, if M is not fully paid — *Automatic* mode creates the charge; *Needs approval* mode puts the unit on the admin's **Late fees to review** list instead (Apply all / Apply / Skip; a skip is recorded so it isn't asked again).
 - Charges are **never** created for months before the org's start month. Old arrears come in as an **opening balance**.
 
 ---
@@ -86,10 +91,11 @@ Sent on WhatsApp as a link; opens a page on `raseedhq.com/r/<token>`. The link *
  │  Paid up to: December 2026                 │
  │                                            │
  │  [ View full statement ]                   │
+ │  Fingerprint 7F3A-91C2-0B5E-44D8  [QR] ✓   │
  └────────────────────────────────────────────┘
 ```
 
-New vs prototype: **collected by**, **paid up to**, **statement link**, **cancelled state**, time of day. WhatsApp link preview (Open Graph) shows "✓ Rs 12,500 received — Flat 702" even before opening.
+New vs prototype: **collected by**, **paid up to**, **statement link**, **cancelled state**, time of day, **fingerprint** (first 16 hex digits of the receipt's SHA-256; the QR opens the verify page, which re-checks the hash). A PDF of the receipt is generated once, stored, and never regenerated (§14). WhatsApp link preview (Open Graph) shows "✓ Rs 12,500 received — Flat 702" even before opening.
 
 WhatsApp message (Roman Urdu + English, short — the link carries the detail):
 ```
@@ -115,9 +121,9 @@ One tap per unit. No automatic sending (that needs WhatsApp's paid API — later
 - Expected vs collected this month, % collected, by charge.
 - Cash vs bank.
 - Cash with each collector (collected − handed over).
-- Defaulters: units with balance, sorted by months owed.
+- Defaulters: units with balance, sorted by months owed. **Private to admins.** Collectors see only the red/green grid they need to do the job — no list, no totals.
 - **Excel export** (CSV) — one row per receipt, one column per charge; plus a "balances" export, one row per unit.
-- Optional printable PDF for the notice board (off by default — listing defaulters publicly is a committee decision).
+- **Print / PDF** button on the defaulter list, admin only, for when the committee decides to put it on the notice board. Options when printing: flat numbers only, or with amounts.
 
 ### 4.5 Handover slip
 When the treasurer confirms receiving cash: "Rafiq handed over Rs 84,000 on 8 Dec (receipts R-0391 → R-0412)". Both see it; it closes the loop on pain #2.
@@ -156,7 +162,7 @@ For orgs with one group (a committee), the floor row is hidden. For big orgs (> 
 Breakdown by month with icons and amounts, big total, 💵 Cash / 🏦 Bank, one green **✓ Rs 12,500 وصول** button, and "other amount" number pad. Shows last 3 receipts with a resend button.
 
 ### 5.3 After recording
-Big ✓, amount, receipt number, **WhatsApp** button (opens the payer's chat if a number is saved, otherwise the contact picker), and **↩ Undo** for **5 minutes** (wrong flat / wrong amount — the most common honest mistake). After 5 minutes only an admin can cancel, with a reason.
+Big ✓, amount, receipt number, **WhatsApp** button (opens the payer's chat if a number is saved, otherwise the contact picker), and **↩ Undo** for **5 minutes** (wrong flat / wrong amount — the most common honest mistake). After 5 minutes only an admin can cancel, with a reason. Undo does not delete anything: the receipt keeps its number and gets a *Cancelled — undone by collector* event, so the number sequence has no gaps (§14).
 
 ### 5.4 No signal
 v1: a red "no internet" bar; the record button is disabled, so nothing is half-saved.
@@ -200,7 +206,11 @@ This month: collected / expected (%), outstanding total, cash with collectors, l
 | Action | Collector | Admin |
 |---|---|---|
 | See units, balances, own receipts | ✓ | ✓ |
-| Record cash/bank payment | ✓ | ✓ |
+| Record cash payment | ✓ | ✓ |
+| Record bank payment | if the org allows it (setting) | ✓ |
+| Confirm a collector's bank payment | — | ✓ |
+| Review / apply late fees (approval mode) | — | ✓ |
+| See / print defaulter list | — | ✓ |
 | Undo own receipt within 5 min | ✓ | ✓ |
 | Cancel a receipt (with reason) | — | ✓ |
 | Waive / adjust / one-time charges | — | ✓ |
@@ -283,18 +293,44 @@ Record: could they do it unaided? where did they hesitate? what words did they u
 | Phase | Goal | Contents | Done when |
 |---|---|---|---|
 | **0 — Validate** | Learn from real users | Prototype test (§11), real numbers | Collector completes tasks 1–3 unaided |
-| **1 — One real building** | Replace the notepad for one month | Ledger schema; server-side recording; collector QR sign-in; receipts + statements by token; undo; handover; admin dashboard, bank payments, cancel/waive with reason; CSV export; installable on phone. You set the building up by hand. | A full month collected with no notepad; Excel typing replaced by export |
+| **1a — Foundations** | Make Raseed ready for money data | Server layer, auth/role helpers, migration runner, tests + CI, fixes from [`ARCHITECTURE.md`](../ARCHITECTURE.md) §4, org home page with modules, members page | Typecheck, tests and build green in CI; existing invoice flow unchanged |
+| **1b — One real building** | Replace the notepad for one month | Ledger schema; locked receipts (§14); server-side recording; collector QR sign-in; receipts + statements by token; undo; handover; admin dashboard, bank payments, cancel/waive with reason; CSV export; installable on phone. You set the building up by hand. | A full month collected with no notepad; Excel typing replaced by export |
 | **2 — Any organization** | Self-serve | Setup wizard + templates; Excel paste import; opening balances UI; reminders; one-time charges; pause units; offline queue | A second org (committee or another building) sets itself up without you |
 | **3 — Distribution** | Get found | Play Store listing (wrapped web app); landing page in Urdu/English; pricing | First organization you didn't know finds it and uses it |
 
-Phase 1 is roughly 2–3 weeks of focused work. It should not start until Phase 0 says the collector can use the screen.
+Phase 1a is roughly 3–4 days; 1b roughly 2–3 weeks. It should not start until Phase 0 says the collector can use the screen.
 
 ---
 
-## 13. Open decisions
+## 13. Decisions (resolved 8 Dec 2026)
 
-1. **Late fee:** automatic (waivable by admin) — recommended — or admin-approved each time?
-2. **Bank payments:** recorded by admin only (recommended), or collectors too?
-3. **Defaulter list:** private to admins (recommended) or printable for the notice board?
-4. **Name:** "Raseed Collect" inside Raseed (shares login, domain, admin) — recommended — or a separate product?
-5. **Pricing:** free for the first building; decide after Phase 2 based on what a committee says it would pay.
+1. **Late fee** — an option in setup: *Automatic* or *Needs approval* (§3).
+2. **Bank payments** — an option for the admin: admins only, or admins and collectors; collector-recorded bank payments can wait for admin confirmation (§3, §7).
+3. **Defaulter list** — private to admins; admins can print it if the committee wants (§4.4).
+4. **Same product.** Collect is a module of Raseed — same login, domain and admin. An organization can use Invoices, Collect, or both. Raseed is becoming "paperless receipts and invoices".
+5. **Locked receipts** — every issued receipt is immutable, hashed and chained; status changes are separate events (§14).
+6. **Portability** — build so the whole system can move to AWS without a rewrite ([`ARCHITECTURE.md`](../ARCHITECTURE.md)).
+7. Still open: **pricing** — free for the first building; decide after Phase 2 based on what a committee says it would pay.
+
+---
+
+## 14. Locked receipts — how they stay unchanged
+
+**Goal:** a receipt issued on 8 Dec 2026 looks exactly the same in 2030, whatever happens to prices, rules, the flat's resident, the organization's name or the receipt design. It can be cancelled, but never edited or deleted. Anyone can check it hasn't been tampered with.
+
+**How:**
+
+1. **Snapshot at issue.** When a payment is recorded, the same database transaction writes a `documents` row with a **snapshot**: every value printed on the receipt (org name and address, receipt number, unit label, resident name, each line with month/charge/amount, total, mode, balance after, paid-up-to, collector name, time, and the **template version** used). Nothing on the receipt is looked up live afterwards.
+2. **Fingerprint.** `content_hash = SHA-256(snapshot_text)`, where `snapshot_text` is the exact stored bytes of the snapshot. Verifying = hashing those bytes again; any tool (even `sha256sum`) can do it.
+3. **Chain.** Each org's documents form a chain: `chain_hash = SHA-256(previous chain_hash + content_hash)`. Editing, inserting or deleting an old receipt breaks every later link.
+4. **Write-once.** No UPDATE or DELETE on `documents`: no policies allow it, the app's database role has no such privilege, and a trigger rejects it anyway.
+5. **Status is a separate event.** Cancelling adds a `document_events` row (who, when, reason), also chained. The verify page and the PDF viewer show a red **CANCELLED** stamp on top; the original stays exactly as issued. (For invoices later: *Issued → Paid* works the same way.)
+6. **Template versions.** The receipt design is versioned; editing it creates a new version. Old receipts keep rendering with the version they were issued with.
+7. **PDF generated once.** The first time a receipt's PDF is requested, the server renders it from the snapshot (fixed creation date = issue time), stores the file, and records `pdf_sha256`. It is never regenerated. The verify page also lets anyone drop in a PDF they received: it is hashed **in their browser** and compared.
+8. **Outside copies.** Every resident holds their receipt's fingerprint in WhatsApp. The monthly report includes the **chain head** ("Ledger fingerprint for Dec 2026: 3C9A-…"), which the treasurer shares in the committee group. After that, even we could not rewrite December without it showing.
+
+**Honest limit:** a hash proves a receipt matches what was recorded; it cannot stop someone with full database access from rewriting *and* re-hashing everything. Steps 3 and 8 make that detectable, because outside copies of the fingerprints exist. On AWS, stored PDFs can additionally go in S3 with **Object Lock** (compliance mode), which even the account owner cannot delete during the retention period.
+
+**Receipt numbers** stay sequential per organization (R-0001, R-0002…), assigned inside the same transaction, so there are no gaps or duplicates. A cancelled receipt keeps its number; the payment it recorded is reversed by a ledger entry that points to it.
+
+**Old invoices (contractor side):** under the privacy rule, contractor invoices stay in the browser. If wanted later, export can store only the invoice's fingerprint and number (no contents) so a client can verify a PDF — optional, not part of Collect.
