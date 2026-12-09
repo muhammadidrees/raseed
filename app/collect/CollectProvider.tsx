@@ -9,24 +9,36 @@ import { LocalBackend } from "@/lib/collect/local-backend";
 
 /**
  * Picks the backend. The screens only ever see the `CollectBackend` contract.
- * - default: LocalBackend (proof of concept, data in this browser)
- * - NEXT_PUBLIC_COLLECT_API_URL set: HttpBackend (the AWS API)
+ * - no `org`: LocalBackend, the public demo at /collect (data in this browser)
+ * - `org`: HttpBackend for a real organization at /c/{org} (this app's
+ *   /api/collect, or NEXT_PUBLIC_COLLECT_API_URL once the API moves to AWS)
  */
-function createBackend(): CollectBackend {
-  const apiUrl = process.env.NEXT_PUBLIC_COLLECT_API_URL;
-  if (apiUrl) {
-    return new HttpBackend({
-      apiUrl,
-      orgSlug: process.env.NEXT_PUBLIC_COLLECT_ORG ?? "demo",
-      getToken: async () => localStorage.getItem("raseed.collect.token"),
-      siteOrigin: window.location.origin,
-    });
-  }
-  return new LocalBackend();
+function createBackend(org?: string): CollectBackend {
+  if (!org) return new LocalBackend();
+  return new HttpBackend({
+    apiUrl: process.env.NEXT_PUBLIC_COLLECT_API_URL ?? `${window.location.origin}/api/collect`,
+    orgSlug: org,
+    siteOrigin: window.location.origin,
+  });
+}
+
+/** Where the two screens live: /collect + /collect/admin (demo), /c/{org} + /c/{org}/admin (real). */
+export type CollectPaths = {
+  collector: string;
+  admin: string;
+  /** Password + sign out (signed-in organizations only). */
+  account?: string;
+};
+
+export function collectPaths(org?: string): CollectPaths {
+  if (!org) return { collector: "/collect", admin: "/collect/admin" };
+  const base = `/c/${encodeURIComponent(org)}`;
+  return { collector: base, admin: `${base}/admin`, account: "/admin/account" };
 }
 
 type Ctx = {
   backend: CollectBackend;
+  paths: CollectPaths;
   session: Session | null;
   /** Bumps after every change so screens reload. */
   version: number;
@@ -37,14 +49,20 @@ type Ctx = {
 
 const CollectContext = createContext<Ctx | null>(null);
 
-export function CollectProvider({ children }: { children: ReactNode }) {
+export function CollectProvider({ children, org }: { children: ReactNode; org?: string }) {
   const [backend, setBackend] = useState<CollectBackend | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [version, setVersion] = useState(0);
 
-  useEffect(() => setBackend(createBackend()), []);
+  useEffect(() => setBackend(createBackend(org)), [org]);
   useEffect(() => {
-    if (backend) void backend.session().then(setSession);
+    if (!backend) return;
+    backend
+      .session()
+      .then(setSession)
+      .catch((e) =>
+        notifications.show({ color: "red", title: "Couldn't load", message: e instanceof Error ? e.message : String(e) }),
+      );
   }, [backend, version]);
 
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
@@ -66,9 +84,10 @@ export function CollectProvider({ children }: { children: ReactNode }) {
     [refresh],
   );
 
+  const paths = useMemo(() => collectPaths(org), [org]);
   const value = useMemo(
-    () => (backend ? { backend, session, version, refresh, run } : null),
-    [backend, session, version, refresh, run],
+    () => (backend ? { backend, paths, session, version, refresh, run } : null),
+    [backend, paths, session, version, refresh, run],
   );
   if (!value) return null;
   return <CollectContext.Provider value={value}>{children}</CollectContext.Provider>;

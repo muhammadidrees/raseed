@@ -1,7 +1,17 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { Box, Center, Container, Divider, Group, Paper, Stack, Text } from "@mantine/core";
+import {
+  Anchor,
+  Box,
+  Center,
+  Container,
+  Divider,
+  Group,
+  Paper,
+  Stack,
+  Text,
+} from "@mantine/core";
 import { decodeStatement } from "@/lib/collect/documents";
 import { formatMoney, monthLabel } from "@/lib/collect/ledger";
 import { receiptMethodName } from "@/lib/collect/types";
@@ -90,7 +100,10 @@ export function StatementView() {
         </Stack>
       </Paper>
       <Text ta="center" size="xs" c="dimmed" mt="md">
-        Made with Raseed
+        Powered by{" "}
+        <Anchor href="https://raseedhq.com" target="_blank" rel="noopener" inherit>
+          raseedhq.com
+        </Anchor>
       </Text>
     </Container>
   );

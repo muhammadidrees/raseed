@@ -16,7 +16,7 @@
 | `/{slug}` | Tenant invoice form for a published org template (e.g. `/makula`, `/acme`) |
 | `/admin/login` | Email + password sign-in (un-advertised; share creds 1:1 during alpha) |
 | `/admin/auth/callback` | OAuth/OTP code exchange route. Currently unused by the login form (we use password auth) but kept for future password-reset / OAuth flows. |
-| `/admin` | Lists orgs the signed-in user belongs to (cards show Draft/Published badge, last-updated, Edit / View live actions) |
+| `/admin` | Lists orgs the signed-in user belongs to. Each card shows only the products that org uses (`organizations.products`): invoices → Draft/Published badge, Edit template / View live; collect → Open. Someone whose only org is Collect-only goes straight to `/c/{slug}/admin` and never sees this list. |
 | `/admin/o/{slug}/template` | Template editor for that org. Two-column layout: form on the left, **live PDF preview** on the right (sticky, fed with synthetic sample contractor data — see `app/components/admin/TemplatePdfPreview.tsx`). Header has org name, Draft/Published badge, "Open live" button, and a Save button. |
 | `/admin/account` | Change password (and view email) |
 | `/admin/demo` | Public demo of the template editor — same 2-column form + live preview, but saves to `localStorage` only. No auth. Linked from landing page hero CTA + footer. |
@@ -24,7 +24,9 @@
 | `/collect` | **Raseed Collect proof of concept** — collector (chowkidar) screen: floor picker (red count of units still owing), unit grid (green paid / orange partial / red unpaid / blue advance), tap → dues by month computed from rules → one green ✓ → done screen with locked-receipt fingerprint, WhatsApp share and a 5-minute Undo. Cash-in-hand chip; bank payments follow the admin's policy. Urdu labels + icons, no typing except the optional number pad. |
 | `/collect/admin` | Collect admin (owner/admin only): Overview (one-time collections with progress, WhatsApp announcement and Stop; totals by method, cash with collectors + handovers, non-cash payments to confirm, late fees to approve, CSV export, ledger hash-chain check), Who owes (private, printable, reminders, waive with reason), Receipts (search, resend, cancel with reason), Settings (details per unit, charges with live "paid by N" preview, late fee, payment methods, "collectors can choose what is paid"), Flats/Members/Students (one column per detail, monthly amount, layout generator, phone, opening balance). |
 | `/collect/setup` | Redirects to `/collect/admin`. |
-| `/collect/r?d=…` | Public receipt page. The locked snapshot + its SHA-256 are encoded in the link; the page re-hashes and shows "fingerprint matches" or a tamper warning. |
+| `/c/{slug}`, `/c/{slug}/admin` | **Collect for a real organization** — same screens as `/collect`, but signed in (Supabase, `/admin/login`) and talking to the server API, so every phone sees the same data. Members only (`owner` → owner, `editor` → admin). First visit: the owner picks a template, with example data (wipeable: "Start for real") or empty. Linked from the "Collect" button on `/admin` org cards. |
+| `/r/{token}` | **Short public receipt link** for server receipts (10-character random token). Loads the locked text, re-checks the fingerprint in the browser, shows live CANCELLED status. |
+| `/collect/r?d=…` | Public receipt page for the demo. The locked snapshot + its SHA-256 are encoded in the link; the page re-hashes and shows "fingerprint matches" or a tamper warning. |
 | `/collect/s?d=…` | Public statement page (what a unit owes, by month) — linked from WhatsApp reminders. |
 
 ## Privacy / product rule
@@ -98,7 +100,18 @@ Use this once for yourself, and again for every new customer until self-serve si
 
 ### 1. Create the org + empty template
 
-Via Supabase MCP `execute_sql` or the SQL editor:
+Raseed is one product family: each org lists the products it uses in `organizations.products` (`'invoices'`, `'collect'`; default `'{invoices}'`, migration `20261210000000_organization_products.sql`). It decides where sign-in lands and which buttons `/admin` shows.
+
+**A building / committee (Collect only)** — no invoice template:
+
+```sql
+INSERT INTO public.organizations (slug, name, products) VALUES ('<slug>', '<Building Name>', '{collect}')
+ON CONFLICT (slug) DO NOTHING;
+```
+
+Then steps 2–3 below; the owner signs in, lands on `/c/<slug>/admin` and picks a template (example data or empty).
+
+**An invoicing company** — via Supabase MCP `execute_sql` or the SQL editor:
 
 ```sql
 INSERT INTO public.organizations (slug, name) VALUES ('<slug>', '<Org Name>')
@@ -216,10 +229,13 @@ Goal: a generic, paperless receipt book for any recurring collection (apartment 
 
 - **Engine** — `lib/collect/ledger.ts` (pure TS, no I/O; same code will run in the AWS Lambda). Generic: each org's `CollectConfig` (`lib/collect/types.ts`, model in DESIGN.md §15) defines `fields` (details per unit: `choice` | `number` | `yesno`), `charges` (`fixed` | `by_choice` | `per_count` with `free` allowance), `lateFee` (mode `automatic` | `approval`), `methods` (cash + bank/JazzCash/Easypaisa/custom, each with a collector policy) and `chooseLines` (collectors may earmark lines). Monthly charges are posted lazily and idempotently with the prices in force at posting time; one-time collections (`createCollection` — emergency repair, generator petrol) are posted once, priced the same three ways, never repeat and never trigger a late fee (DESIGN.md §15.6); payments settle oldest dues first unless earmarked; overpayment becomes advance; `requestId` makes retries idempotent. Schema-1 data converts on read (`migrateOrgData`).
 - **Locked receipts** — `lib/collect/documents.ts` + `sha256.ts`: every receipt is a frozen snapshot (fixed key order) with `contentHash` and a `chainHash` linking it to the previous receipt. Price/template changes never touch issued receipts; cancel/undo is a separate event. See DESIGN.md §14.
-- **Backend contract** — the UI only talks to `CollectBackend` (`lib/collect/backend.ts`). `LocalBackend` (localStorage `raseed.collect.poc.v1`, seeded from a starting template in `lib/collect/templates.ts` — the 72-flat building from `example.ts` by default, or a committee / academy via the demo Reset menu — plus a demo role switcher) is used unless `NEXT_PUBLIC_COLLECT_API_URL` is set, in which case `HttpBackend` calls the REST API in [`docs/collect/API.md`](docs/collect/API.md). The AWS backend just has to implement that API.
-- **Tests** — `pnpm test` (vitest, `lib/collect/ledger.test.ts`).
-- **Schema** — `supabase/migrations/20261208000000_collect.sql` is **superseded — do not apply**. The real schema will live with the AWS backend (`infra/` + plain SQL migrations), see ARCHITECTURE.md.
-- **Next** — Phase 1a in DESIGN.md: AWS backend (CDK, RDS, Lambda/Hono implementing API.md, Cognito), then routes `/c/{slug}`, `/admin/o/{slug}/collect`, `/r/{token}`; QR sign-in for collectors; installable PWA.
+- **Backend contract** — the UI only talks to `CollectBackend` (`lib/collect/backend.ts`). Every operation is written once in `lib/collect/operations.ts` and run by both backends:
+  - `LocalBackend` — the public demo `/collect`: localStorage `raseed.collect.poc.v1`, seeded from a starting template in `lib/collect/templates.ts` (72-flat building by default; committee / academy via the demo Reset menu), plus a demo role switcher.
+  - `HttpBackend` — real organizations at `/c/{slug}`, calling this app's API `app/api/collect/v1/orgs/[slug]/[...path]` (spec: [`docs/collect/API.md`](docs/collect/API.md)). Server code in `lib/collect/server/`: `api.ts` (routes + optimistic-locking retry, no Next/DB imports, tested), `store.ts` (`CollectStore` interface + `MemoryStore`), `supabase-store.ts`, `next.ts` (sign-in + membership via Supabase; server-only).
+- **Server data (Supabase)** — migration `supabase/migrations/20261209000000_collect_server.sql` (applied 9 Dec 2026): `collect_orgs` (state jsonb without receipts + `version` + `demo`) and `collect_receipts` (insert-only; a trigger checks each receipt's hash and chain link; update/delete refused except wiping example data). RLS on, no policies: only the server touches them, with `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`) — set in Vercel **Production** by the Supabase integration; add it to Preview and `.env.local` yourself. Each operation declares which receipts it reads, so most requests never load receipt text. Same tables move to RDS unchanged (ARCHITECTURE.md §3 update).
+- **Local dev without the secret key** — `COLLECT_DEV_STORE=1 pnpm dev`: data in `.collect-dev.json`, every request is the owner, no sign-in. Only when `NODE_ENV=development`; impossible in a production build.
+- **Tests** — `pnpm test` (vitest): `lib/collect/ledger.test.ts` (engine) and `lib/collect/server/api.test.ts` (API over `MemoryStore`: setup, short links, two saves at once, undo, permissions).
+- **Not yet** — collectors' own sign-in (QR device tokens) and a Members page: until then owners/admins use the collector screen. Platform page for creating orgs/owners (still the SQL runbook above). Offline queue (DESIGN.md §5.4).
 - Rule: everything configurable lives in admin setup; the collector screen only confirms an amount the app computed.
 
 ## Open follow-ups

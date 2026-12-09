@@ -39,3 +39,6 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 next.log
+
+# Collect local dev store (COLLECT_DEV_STORE=1)
+/.collect-dev.json

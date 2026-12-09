@@ -45,7 +45,12 @@ export async function middleware(request: NextRequest) {
     path === "/admin/demo" ||
     path.startsWith("/admin/demo/");
 
-  if (path.startsWith("/admin") && !isPublicAdminPath) {
+  // A real organization's Collect screens need a signed-in member
+  // (local dev with COLLECT_DEV_STORE=1 skips sign-in, see lib/collect/server/next.ts).
+  const collectDev = process.env.NODE_ENV === "development" && process.env.COLLECT_DEV_STORE === "1";
+  const needsSignIn = (path.startsWith("/admin") && !isPublicAdminPath) || (path.startsWith("/c/") && !collectDev);
+
+  if (needsSignIn) {
     if (!user) {
       const loginUrl = new URL("/admin/login", request.url);
       // Preserve the originally-requested path so we can return after login
@@ -61,5 +66,6 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/admin/:path*"],
+  // /c/*: also keeps the Supabase session fresh for the Collect pages and their API calls.
+  matcher: ["/admin/:path*", "/c/:path*"],
 };

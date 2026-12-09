@@ -239,6 +239,8 @@ export type ReceiptSnapshot = {
 
 export type LockedDocument = {
   id: string;
+  /** Unguessable id for the short public link /r/{token}. Absent on receipts issued before links existed. */
+  token?: string;
   no: number;
   kind: "receipt";
   unitId: string;

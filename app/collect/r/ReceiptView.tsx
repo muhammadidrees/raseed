@@ -1,21 +1,34 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { Box, Button, Center, Container, Divider, Group, Paper, Stack, Text } from "@mantine/core";
+import {
+  Anchor,
+  Box,
+  Button,
+  Center,
+  Container,
+  Divider,
+  Group,
+  Paper,
+  Stack,
+  Text,
+} from "@mantine/core";
 import { IconAlertTriangle, IconPrinter, IconShieldCheck } from "@tabler/icons-react";
-import { decodeSharedReceipt, fingerprint } from "@/lib/collect/documents";
+import { decodeSharedReceipt, fingerprint, openSharedReceipt, type SharedReceipt } from "@/lib/collect/documents";
 import { formatMoney, monthLabel } from "@/lib/collect/ledger";
 import { OPENING_RULE_ID, receiptMethodName } from "@/lib/collect/types";
 
 /**
  * Public receipt page — opens from WhatsApp on any phone, no login.
  * Renders ONLY the frozen snapshot (never live data) and re-checks its
- * fingerprint. With the AWS backend this page loads by token and also shows
- * a live CANCELLED status; here the status is what it was when the link was sent.
+ * fingerprint here in the reader's browser.
+ * - /r/{token}: loaded from the server by short link (`receipt`), with its
+ *   current status (CANCELLED shows even if it was cancelled after sending).
+ * - /collect/r?d=…: the demo; everything is inside the link, status as sent.
  */
-export function ReceiptView() {
+export function ReceiptView({ receipt }: { receipt?: SharedReceipt }) {
   const params = useSearchParams();
-  const decoded = decodeSharedReceipt(params.get("d") ?? "");
+  const decoded = receipt ? openSharedReceipt(receipt) : decodeSharedReceipt(params.get("d") ?? "");
 
   if (!decoded) {
     return (
@@ -151,7 +164,10 @@ export function ReceiptView() {
         </Button>
       </Group>
       <Text ta="center" size="xs" c="dimmed" mt="md">
-        Made with Raseed
+        Powered by{" "}
+        <Anchor href="https://raseedhq.com" target="_blank" rel="noopener" inherit>
+          raseedhq.com
+        </Anchor>
       </Text>
     </Container>
   );

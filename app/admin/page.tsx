@@ -20,6 +20,7 @@ import {
   IconCircleCheck,
   IconEdit,
   IconExternalLink,
+  IconReceipt,
   IconSparkles,
 } from "@tabler/icons-react";
 import Link from "next/link";
@@ -27,13 +28,28 @@ import { useRouter } from "next/navigation";
 import { createBrowserSupabaseClient } from "@/lib/supabase/browser-client";
 import { FeedbackButton } from "@/app/components/FeedbackButton";
 
+type Product = "invoices" | "collect";
+
 type AdminOrg = {
   id: string;
   slug: string;
   name: string;
+  /** Which Raseed products this organization uses (organizations.products). */
+  products: Product[];
   isPublished: boolean;
   updatedAt: string | null;
 };
+
+type OrgInfo = { id: string; slug: string; name: string; products?: string[] | null };
+
+function productsOf(o: OrgInfo): Product[] {
+  const list = (o.products ?? []).filter(
+    (p): p is Product => p === "invoices" || p === "collect",
+  );
+  return list.length > 0 ? list : ["invoices"];
+}
+
+const collectHref = (slug: string) => `/c/${encodeURIComponent(slug)}/admin`;
 
 function formatRelative(iso: string | null): string {
   if (!iso) return "never";
@@ -74,19 +90,16 @@ export default function AdminHomePage() {
 
         const { data: memberRows, error: mErr } = await supabase
           .from("organization_members")
-          .select("organization_id, organizations ( id, slug, name )")
+          .select("organization_id, organizations ( id, slug, name, products )")
           .eq("user_id", user.id);
         if (mErr) throw mErr;
 
         type Row = {
           organization_id: string;
-          organizations:
-            | { id: string; slug: string; name: string }
-            | { id: string; slug: string; name: string }[]
-            | null;
+          organizations: OrgInfo | OrgInfo[] | null;
         };
 
-        const orgInfos: { id: string; slug: string; name: string }[] = [];
+        const orgInfos: OrgInfo[] = [];
         for (const r of (memberRows as unknown as Row[] | null) ?? []) {
           const o = Array.isArray(r.organizations)
             ? r.organizations[0]
@@ -97,6 +110,16 @@ export default function AdminHomePage() {
         if (orgInfos.length === 0) {
           if (!cancelled) setOrgs([]);
           return;
+        }
+
+        // Someone who only runs one building goes straight to it: no list,
+        // no invoice screens.
+        if (orgInfos.length === 1) {
+          const only = productsOf(orgInfos[0]);
+          if (only.length === 1 && only[0] === "collect") {
+            router.replace(collectHref(orgInfos[0].slug));
+            return;
+          }
         }
 
         const orgIds = orgInfos.map((o) => o.id);
@@ -122,6 +145,7 @@ export default function AdminHomePage() {
             id: o.id,
             slug: o.slug,
             name: o.name,
+            products: productsOf(o),
             isPublished: t?.is_published ?? false,
             updatedAt: t?.updated_at ?? null,
           };
@@ -216,7 +240,7 @@ export default function AdminHomePage() {
               ? "1 organization"
               : `${orgs.length} organizations`}
             {" · "}
-            Pick one to edit its invoice template.
+            Pick one to open.
           </Text>
         </Stack>
 
@@ -225,6 +249,8 @@ export default function AdminHomePage() {
             const editHref = `/admin/o/${encodeURIComponent(o.slug)}/template`;
             const liveHref = `/${encodeURIComponent(o.slug)}`;
             const initial = (o.name || o.slug).trim().charAt(0).toUpperCase();
+            const invoices = o.products.includes("invoices");
+            const collect = o.products.includes("collect");
             return (
               <Paper
                 key={o.id}
@@ -258,7 +284,17 @@ export default function AdminHomePage() {
                         <Text fw={600} size="md">
                           {o.name}
                         </Text>
-                        {o.isPublished ? (
+                        {collect && (
+                          <Badge
+                            color="green"
+                            variant="light"
+                            size="sm"
+                            leftSection={<IconReceipt size={11} />}
+                          >
+                            Collect
+                          </Badge>
+                        )}
+                        {!invoices ? null : o.isPublished ? (
                           <Badge
                             color="teal"
                             variant="light"
@@ -273,43 +309,64 @@ export default function AdminHomePage() {
                           </Badge>
                         )}
                       </Group>
-                      <Group gap={6}>
-                        <Text size="sm" c="dimmed" ff="monospace">
-                          /{o.slug}
+                      {invoices ? (
+                        <Group gap={6}>
+                          <Text size="sm" c="dimmed" ff="monospace">
+                            /{o.slug}
+                          </Text>
+                          <Text size="xs" c="dimmed">
+                            · template updated {formatRelative(o.updatedAt)}
+                          </Text>
+                        </Group>
+                      ) : (
+                        <Text size="sm" c="dimmed">
+                          Dues, payments and receipts
                         </Text>
-                        <Text size="xs" c="dimmed">
-                          · updated {formatRelative(o.updatedAt)}
-                        </Text>
-                      </Group>
+                      )}
                     </Stack>
                   </Group>
-                  <Group gap="xs" wrap="nowrap">
-                    <Button
-                      component={Link}
-                      href={editHref}
-                      variant="filled"
-                      size="sm"
-                      leftSection={<IconEdit size={14} />}
-                    >
-                      Edit template
-                    </Button>
-                    <Button
-                      component={Link}
-                      href={liveHref}
-                      target="_blank"
-                      rel="noreferrer"
-                      variant="default"
-                      size="sm"
-                      rightSection={<IconExternalLink size={14} />}
-                      disabled={!o.isPublished}
-                      title={
-                        o.isPublished
-                          ? "Open the live contractor view"
-                          : "Publish this template first"
-                      }
-                    >
-                      View live
-                    </Button>
+                  <Group gap="xs" wrap="wrap">
+                    {invoices && (
+                      <>
+                        <Button
+                          component={Link}
+                          href={editHref}
+                          variant="filled"
+                          size="sm"
+                          leftSection={<IconEdit size={14} />}
+                        >
+                          Edit template
+                        </Button>
+                        <Button
+                          component={Link}
+                          href={liveHref}
+                          target="_blank"
+                          rel="noreferrer"
+                          variant="default"
+                          size="sm"
+                          rightSection={<IconExternalLink size={14} />}
+                          disabled={!o.isPublished}
+                          title={
+                            o.isPublished
+                              ? "Open the live contractor view"
+                              : "Publish this template first"
+                          }
+                        >
+                          View live
+                        </Button>
+                      </>
+                    )}
+                    {collect && (
+                      <Button
+                        component={Link}
+                        href={collectHref(o.slug)}
+                        variant={invoices ? "light" : "filled"}
+                        size="sm"
+                        leftSection={<IconReceipt size={14} />}
+                      >
+                        Open
+                      </Button>
+                    )}
                   </Group>
                 </Group>
               </Paper>

@@ -1,23 +1,35 @@
 # Raseed Collect — HTTP API (backend contract)
 
 The UI talks only to the `CollectBackend` interface in
-[`lib/collect/backend.ts`](../../lib/collect/backend.ts). Today it runs on
-`LocalBackend` (browser localStorage). The AWS backend (API Gateway → Lambda →
-RDS Postgres, see [ARCHITECTURE.md](../ARCHITECTURE.md)) implements the
-endpoints below, and the same UI switches over to it when
-`NEXT_PUBLIC_COLLECT_API_URL` and `NEXT_PUBLIC_COLLECT_ORG` are set
-([`lib/collect/http-backend.ts`](../../lib/collect/http-backend.ts)).
+[`lib/collect/backend.ts`](../../lib/collect/backend.ts). Two implementations:
+
+- `LocalBackend` — the public demo at `/collect` (browser localStorage).
+- `HttpBackend` ([`lib/collect/http-backend.ts`](../../lib/collect/http-backend.ts))
+  — a real organization at `/c/{slug}`, calling the endpoints below.
+
+**Where the API runs today (9 Dec 2026):** this app's own Next.js route
+[`app/api/collect/v1/orgs/[slug]/[...path]`](../../app/api/collect/v1/orgs/%5Bslug%5D/%5B...path%5D/route.ts),
+pinned to Vercel `dub1` next to the Supabase Postgres (eu-west-1). The handler
+([`lib/collect/server/api.ts`](../../lib/collect/server/api.ts)) is independent
+of Next.js and of the database; it runs the same operations as the demo
+([`lib/collect/operations.ts`](../../lib/collect/operations.ts)) over a
+`CollectStore` ([`server/store.ts`](../../lib/collect/server/store.ts)). Moving
+to the AWS Lambda of [ARCHITECTURE.md](../ARCHITECTURE.md) means a `pg` store
+and a Cognito check in place of `server/next.ts`; the UI only needs
+`NEXT_PUBLIC_COLLECT_API_URL`.
 
 The reference behaviour for every endpoint is the pure engine in
-[`lib/collect/ledger.ts`](../../lib/collect/ledger.ts) and its tests: the
-Lambda should call the same functions inside one Postgres transaction.
+[`lib/collect/ledger.ts`](../../lib/collect/ledger.ts) and its tests.
 
 ## Conventions
 
-- Base path: `{API_URL}/v1/orgs/{slug}`.
-- Auth: `Authorization: Bearer <token>`. Admins send a Cognito ID token;
-  collectors send their device token (QR sign-in). The server resolves the
-  member and role. The role is never taken from the request body.
+- Base path: `{API_URL}/v1/orgs/{slug}` — today `/api/collect/v1/orgs/{slug}`.
+- Auth today: the Supabase sign-in cookie (same as `/admin`). The server looks
+  up `organization_members`: `owner` → owner, `editor` → admin; anyone else gets
+  403. The role is never taken from the request body. Later: collectors' device
+  tokens (QR sign-in), and `Authorization: Bearer` for the AWS API.
+- Every change is saved with optimistic locking: if two people save at the same
+  moment, the later request runs again on fresh data (up to 5 times, then 409).
 - Bodies and responses are JSON. Types are the TypeScript types named below
   (`lib/collect/backend.ts`, `ledger.ts`, `types.ts`).
 - Errors: non-2xx status with `{ "code": ErrorCode, "message": string }`, where
@@ -37,6 +49,13 @@ Lambda should call the same functions inside one Postgres transaction.
 | POST | `/payments` | `{ unitId, amount, mode, chargeIds?, requestId }` | `RecordResult` | **Idempotent on `requestId`**: a retry returns the first result. `mode` is a method id from `config.methods`: it must be enabled. For collectors, a non-cash method follows its `collectors` policy: `admins` → 403, `check` → pending payment and no receipt, `yes` → receipt. `chargeIds` earmarks the payment to those due lines (DESIGN.md §15.4). Collectors may send it only when `config.chooseLines`, and every id must still be due (else 400). |
 | POST | `/receipts/{docId}/undo` | `{}` | `ReceiptRecord` | Only the collector who issued it, within `UNDO_MINUTES` (5). Writes a cancel event with `undo: true`; the receipt is never deleted. |
 | GET | `/cash` | | `CashSummary` | The signed-in collector's cash in hand since their last handover. |
+
+## Setup (owner only, server organizations)
+
+| Method | Path | Body | Returns | Notes |
+| --- | --- | --- | --- | --- |
+| POST | `/setup` | `{ template: "building" \| "committee" \| "academy", sample }` | 201 | First start. `sample: true` adds the template's example history and marks the org as example data; otherwise only its settings, starting this month, with no units. 400 if Collect already exists. |
+| POST | `/reset` | `{}` | 200 | Wipes an org that still runs on example data (back to setup). 400 for real data: issued receipts can never be deleted. `GET /session` returns `org.demo` so the UI can offer this. |
 
 ## Admin only (owner/admin)
 
@@ -76,24 +95,36 @@ Receipts issued from now on are snapshot `v: 2`, which adds `method` (the method
 
 ## Public (no auth)
 
-| Method | Path | Returns | Notes |
-| --- | --- | --- | --- |
-| GET | `/v1/public/receipts/{token}` | `{ snapshotText, contentHash, cancelled? }` | `token` is an unguessable per-receipt token. The page re-hashes the snapshot to show "fingerprint matches", and shows live CANCELLED status. |
-| GET | `/v1/public/statements/{slug}/{unitId}?t=…` | `StatementSnapshot` | Needs a signed token in the reminder link so unit statements can't be enumerated. |
+| Page | Notes |
+| --- | --- |
+| `/r/{token}` | Short receipt link (`raseedhq.com/r/eJ5gZDqZjh`). `token` is 10 random characters from a 57-letter alphabet without 0/O/1/l/I (≈58 bits), set when the receipt is issued (`LockedDocument.token`, not part of the hashed text). The page loads the locked text from `collect_receipts`, re-hashes it in the reader's browser ("fingerprint matches"), and shows live CANCELLED status. The link preview title is "✓ Rs 3,000 received — Flat 104". |
+| `/collect/s?d=…` | Statement link. A statement is what was owed at that moment, so it travels inside the link; nothing is looked up. |
 
-Share links on the site are `/r/{token}` and `/s/{slug}/{unitId}`. In
-local/demo mode they are `/collect/r?d=…` and `/collect/s?d=…`, which are
-self-contained links that carry the snapshot and its hash.
+The public demo's receipt links are self-contained (`/collect/r?d=…`, ~770
+characters): it has no server to look them up.
 
-## Storage mapping (Postgres)
+## Storage (Postgres)
 
-`OrgData` in `types.ts` is the local, single-document form of these tables:
-`collect_settings` (`config jsonb`), `collect_units` (`values jsonb`), `collect_charges`,
-`collect_payments` (`method text`, `charge_ids` for earmarks), `collect_collections`
-(one-time collections; their charges are `collect_charges` rows with `kind = 'one_time'`
-and `rule_id` = the collection id), `documents` (append-only:
-`snapshot_text`, `content_hash`, `prev_chain_hash`, `chain_hash`; UPDATE/DELETE
-revoked), `document_events`, `late_fee_decisions`, `handovers`, plus per-org
-`receipt_counter` and `chain_head` in `collect_settings`, updated with
-`SELECT … FOR UPDATE` so receipt numbers and the chain never fork. Locked
-receipt PDFs/JSON are also written to S3 with Object Lock.
+Today on Supabase, migration
+[`20261209000000_collect_server.sql`](../../supabase/migrations/20261209000000_collect_server.sql).
+Plain Postgres + `pgcrypto`, so it moves to RDS unchanged.
+
+- `collect_orgs` — one row per organization: `state jsonb` = `OrgData` without
+  `documents` (config, units, charges, payments, events, handovers, one-time
+  collections, `receiptCounter`, `chainHead`…), `version` for optimistic
+  locking, `demo` (example data, may be wiped).
+- `collect_receipts` — one row per issued receipt: `token`, `no`,
+  `snapshot_text`, `content_hash`, `prev_chain_hash`, `chain_hash`. A trigger
+  re-hashes every insert and checks it links to receipt `no - 1`; UPDATE is
+  always refused, DELETE only while the org is example data.
+- `collect_commit(org, version, state, receipts)` saves state and inserts new
+  receipts in one transaction, or returns NULL if someone saved first.
+  `collect_create`, `collect_reset_demo` likewise. Executable by `service_role` only.
+- RLS on with no policies and no grants for `anon`/`authenticated`: phones never
+  read these tables; only the server, with `SUPABASE_SECRET_KEY`.
+- Each operation declares which receipts it reads (`DocQuery`), so the grid,
+  dashboard and settings never load receipt text (≈65% of an org's data).
+
+Later, as volume grows, `state` can be split into per-table rows the same way
+receipts were; the operations don't change. Receipt PDFs/JSON go to S3 with
+Object Lock on the AWS move.

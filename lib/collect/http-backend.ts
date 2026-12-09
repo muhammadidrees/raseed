@@ -1,8 +1,8 @@
 /**
- * The same contract over HTTPS, for the AWS backend (API Gateway → Lambda →
- * RDS Postgres). Not deployed yet: this file pins down the endpoints so the
- * API can be built against them (docs/collect/API.md). Enable by setting
- * NEXT_PUBLIC_COLLECT_API_URL and NEXT_PUBLIC_COLLECT_ORG.
+ * The same contract over HTTPS (docs/collect/API.md). Used by the real
+ * organization pages /c/{slug}. Today the API is this app's own
+ * app/api/collect (Postgres on Supabase, signed in by cookie); later the AWS
+ * API, by setting NEXT_PUBLIC_COLLECT_API_URL and passing a token.
  */
 
 import type {
@@ -17,15 +17,15 @@ import type {
   SettingsView,
   UnitDetail,
 } from "./backend";
-import type { StatementSnapshot } from "./documents";
+import { encodeShared, type StatementSnapshot } from "./documents";
 import { CollectError, type Dashboard, type ErrorCode, type ReceiptRecord, type UnitStatus } from "./ledger";
 import type { CollectConfig, Month, OneTimeCollection, Unit } from "./types";
 
 type Options = {
   apiUrl: string;
   orgSlug: string;
-  /** Returns the Cognito ID token (admins) or the device token (collectors). */
-  getToken: () => Promise<string | null>;
+  /** Bearer token for an external API (AWS later). Same-origin calls use the sign-in cookie instead. */
+  getToken?: () => Promise<string | null>;
   /** Public site origin for share links, e.g. https://raseedhq.com */
   siteOrigin?: string;
 };
@@ -35,7 +35,7 @@ export class HttpBackend implements CollectBackend {
   constructor(private opts: Options) {}
 
   private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const token = await this.opts.getToken();
+    const token = (await this.opts.getToken?.()) ?? null;
     const res = await fetch(`${this.opts.apiUrl}/v1/orgs/${encodeURIComponent(this.opts.orgSlug)}${path}`, {
       method,
       headers: {
@@ -83,12 +83,21 @@ export class HttpBackend implements CollectBackend {
   exportCsv = () => this.call<string>("GET", "/export/receipts.csv");
   verifyLedger = () => this.call<LedgerCheck>("GET", "/ledger/verify");
 
-  /** Server-issued receipts are served by unguessable token, with live status (e.g. CANCELLED). */
-  receiptUrl(record: ReceiptRecord & { publicToken?: string }): string {
-    return `${this.opts.siteOrigin ?? ""}/r/${record.publicToken ?? record.doc.id}`;
+  /** Short link by unguessable token; the page loads the locked receipt and shows if it was cancelled since. */
+  receiptUrl(record: ReceiptRecord): string {
+    const origin = this.opts.siteOrigin ?? "";
+    if (record.doc.token) return `${origin}/r/${record.doc.token}`;
+    const x = record.cancelled ? { at: record.cancelled.at, reason: record.cancelled.reason } : undefined;
+    return `${origin}/collect/r?d=${encodeShared({ s: record.doc.snapshotText, h: record.doc.contentHash, x })}`;
   }
 
-  statementUrl(_statement: StatementSnapshot, unitId: string): string {
-    return `${this.opts.siteOrigin ?? ""}/s/${this.opts.orgSlug}/${unitId}`;
+  /** A statement is what was owed at that moment, so it travels inside the link (nothing to look up). */
+  statementUrl(statement: StatementSnapshot): string {
+    return `${this.opts.siteOrigin ?? ""}/collect/s?d=${encodeShared(statement)}`;
   }
+
+  /** Not part of the contract: wipe example data (owner only; real receipts can't be wiped). */
+  readonly demo = {
+    reset: () => this.call<{ ok: true }>("POST", "/reset", {}),
+  };
 }

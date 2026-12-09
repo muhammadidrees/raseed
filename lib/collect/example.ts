@@ -58,12 +58,12 @@ export function exampleBuildingConfig(today = new Date()): CollectConfig {
   };
 }
 
-export function exampleOrg(now = new Date()): OrgData {
+export function exampleOrg(now = new Date(), name = "Our Building"): OrgData {
   const cur = monthOf(now);
   const org = emptyOrg({
     id: "org-demo",
     slug: "demo",
-    name: "Our Building",
+    name,
     config: exampleBuildingConfig(now),
     members: DEMO_MEMBERS.map((m) => ({ ...m })),
   });

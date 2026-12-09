@@ -92,12 +92,13 @@ function seedSimple(org: OrgData, now: Date, paidNow: (u: Unit, i: number) => Pa
   bringUpToDate(org, now);
 }
 
-export function templateOrg(id: TemplateId, now = new Date()): OrgData {
-  if (id === "building") return exampleOrg(now);
+/** A template with a little history (sample people, payments and receipts), named `name` if given. */
+export function templateOrg(id: TemplateId, now = new Date(), name?: string): OrgData {
+  if (id === "building") return exampleOrg(now, name);
   const members = DEMO_MEMBERS.map((m) => ({ ...m }));
 
   if (id === "committee") {
-    const org = emptyOrg({ id: "org-demo", slug: "demo", name: "Friends Committee", config: committeeConfig(now), members });
+    const org = emptyOrg({ id: "org-demo", slug: "demo", name: name ?? "Friends Committee", config: committeeConfig(now), members });
     org.units = NAMES.slice(0, 12).map((name, i) => ({
       id: `m${i + 1}`,
       label: String(i + 1),
@@ -108,7 +109,7 @@ export function templateOrg(id: TemplateId, now = new Date()): OrgData {
     return org;
   }
 
-  const org = emptyOrg({ id: "org-demo", slug: "demo", name: "Al-Noor Academy", config: academyConfig(now), members });
+  const org = emptyOrg({ id: "org-demo", slug: "demo", name: name ?? "Al-Noor Academy", config: academyConfig(now), members });
   const classes = ["4", "5", "6", "7"];
   org.units = classes.flatMap((cls, c) =>
     Array.from({ length: 5 }, (_, i): Unit => ({
@@ -121,4 +122,23 @@ export function templateOrg(id: TemplateId, now = new Date()): OrgData {
   );
   seedSimple(org, now, (_, i) => (i % 3 === 0 ? "cash" : i % 4 === 1 ? "bank" : null));
   return org;
+}
+
+export const isTemplateId = (x: unknown): x is TemplateId => TEMPLATES.some((t) => t.id === x);
+
+/**
+ * First start of Collect for a real organization (server setup screen).
+ * `sample`: the template with its example history, to try things out (can be
+ * wiped later). Otherwise only the template's settings, starting this month,
+ * with no units — the owner adds them on the Units tab.
+ */
+export function startingOrg(
+  template: TemplateId,
+  org: { id: string; slug: string; name: string },
+  opts: { sample: boolean },
+  now = new Date(),
+): OrgData {
+  const base = templateOrg(template, now, org.name);
+  if (opts.sample) return { ...base, id: org.id, slug: org.slug, name: org.name };
+  return emptyOrg({ ...org, config: { ...base.config, startMonth: monthOf(now) }, members: [] });
 }

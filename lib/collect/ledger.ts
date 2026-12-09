@@ -28,6 +28,7 @@ import {
   GENESIS_HASH,
   chainHash,
   contentHash,
+  newToken,
   receiptNoLabel,
   receiptSnapshotText,
   type StatementSnapshot,
@@ -731,6 +732,7 @@ function issueReceipt(org: OrgData, payment: Payment, issuedBy: string, now: Dat
   const prev = org.chainHead || GENESIS_HASH;
   const doc: LockedDocument = {
     id: nextId(org, "d"),
+    token: newToken(),
     no,
     kind: "receipt",
     unitId: unit.id,

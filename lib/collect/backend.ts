@@ -3,10 +3,11 @@
  *
  * The UI imports only this interface (through `useCollect()`), never a
  * concrete backend. Two implementations:
- *   - LocalBackend  (local-backend.ts) — proof of concept, data in this browser.
- *   - HttpBackend   (http-backend.ts)  — the AWS API (API Gateway + Lambda + RDS).
- * Switching is one environment variable (NEXT_PUBLIC_COLLECT_API_URL).
- * Every method maps 1:1 to an HTTP endpoint — see docs/collect/API.md.
+ *   - LocalBackend  (local-backend.ts) — the public demo at /collect, data in this browser.
+ *   - HttpBackend   (http-backend.ts)  — a real organization at /c/{slug}: the
+ *     server API (app/api/collect, Postgres on Supabase today, AWS later).
+ * Both run the same operations (operations.ts). Every method maps 1:1 to an
+ * HTTP endpoint — see docs/collect/API.md.
  *
  * Permissions are enforced BEHIND this interface (in the backend), never only
  * in the UI.
@@ -18,7 +19,8 @@ import type { CollectConfig, Member, Month, OneTimeCollection, Payment, PaymentM
 
 export type Session = {
   member: Member;
-  org: { id: string; slug: string; name: string };
+  /** `demo`: a server organization still running on example data (the owner may wipe it). */
+  org: { id: string; slug: string; name: string; demo?: boolean };
 };
 
 export type Board = {

@@ -12,6 +12,22 @@ import type { ReceiptSnapshot } from "./types";
 
 export const GENESIS_HASH = "0".repeat(64);
 
+/** No 0/O, 1/l/I: easy to read aloud or type from a printout. */
+const TOKEN_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+/** Random id for a public link: 10 characters ≈ 58 bits, so links can't be guessed. */
+export function newToken(length = 10): string {
+  const n = TOKEN_ALPHABET.length;
+  const limit = 256 - (256 % n); // reject bytes that would bias the result
+  let out = "";
+  while (out.length < length) {
+    const bytes = new Uint8Array(length * 2);
+    crypto.getRandomValues(bytes);
+    for (const b of bytes) if (b < limit && out.length < length) out += TOKEN_ALPHABET[b % n];
+  }
+  return out;
+}
+
 export function receiptSnapshotText(s: ReceiptSnapshot): string {
   // Build with a fixed key order (object literal order is preserved by JSON.stringify).
   // v2 adds `method` right after `mode`; v1 text is never re-serialized, only re-hashed.
@@ -55,8 +71,8 @@ export function receiptNoLabel(n: number): string {
 }
 
 // ---------------------------------------------------------------------------
-// Self-contained share links (local/prototype backend only).
-// The AWS backend links by public token instead: /r/{token}.
+// Self-contained share links (the public demo, and statements).
+// A real organization's receipts link by short token instead: /r/{token}.
 // ---------------------------------------------------------------------------
 
 export type SharedReceipt = {
@@ -104,15 +120,25 @@ function fromBase64Url(s: string): string | null {
 
 export const encodeShared = (x: unknown) => toBase64Url(JSON.stringify(x));
 
-export function decodeSharedReceipt(param: string): { shared: SharedReceipt; snapshot: ReceiptSnapshot; verified: boolean } | null {
-  const text = fromBase64Url(param);
-  if (!text) return null;
+export type OpenedReceipt = { shared: SharedReceipt; snapshot: ReceiptSnapshot; verified: boolean };
+
+/** Parse a receipt and re-hash its exact text (done in the reader's browser). */
+export function openSharedReceipt(shared: SharedReceipt): OpenedReceipt | null {
   try {
-    const shared = JSON.parse(text) as SharedReceipt;
     if (typeof shared.s !== "string" || typeof shared.h !== "string") return null;
     const snapshot = JSON.parse(shared.s) as ReceiptSnapshot;
     if (snapshot.kind !== "receipt" || !Array.isArray(snapshot.lines)) return null;
     return { shared, snapshot, verified: contentHash(shared.s) === shared.h };
+  } catch {
+    return null;
+  }
+}
+
+export function decodeSharedReceipt(param: string): OpenedReceipt | null {
+  const text = fromBase64Url(param);
+  if (!text) return null;
+  try {
+    return openSharedReceipt(JSON.parse(text) as SharedReceipt);
   } catch {
     return null;
   }

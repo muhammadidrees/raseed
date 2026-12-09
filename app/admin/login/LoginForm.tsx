@@ -28,7 +28,8 @@ function sanitizeNext(raw: string | null): string {
   if (!raw) return "/admin";
   if (!raw.startsWith("/")) return "/admin";
   if (raw.startsWith("//")) return "/admin";
-  if (!raw.startsWith("/admin")) return "/admin";
+  // Back to the admin area, or to an organization's Collect screens.
+  if (!raw.startsWith("/admin") && !raw.startsWith("/c/")) return "/admin";
   return raw;
 }
 
@@ -103,7 +104,7 @@ export function LoginForm() {
                   </Title>
                 </Group>
                 <Text size="sm" c="dimmed">
-                  Sign in to manage your invoice templates.
+                  Sign in to Raseed.
                   {next !== "/admin" ? (
                     <>
                       {" "}

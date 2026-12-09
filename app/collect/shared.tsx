@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Badge, Box, Button, Group, Menu, SegmentedControl, Text } from "@mantine/core";
+import { HttpBackend } from "@/lib/collect/http-backend";
 import { LocalBackend } from "@/lib/collect/local-backend";
 import { TEMPLATES } from "@/lib/collect/templates";
 import { monthLabel, type UnitStatus } from "@/lib/collect/ledger";
@@ -49,12 +50,15 @@ export function downloadText(filename: string, text: string, type = "text/csv;ch
 }
 
 /**
- * Proof-of-concept bar: shows that data lives in this browser and lets one
- * phone play both roles. Hidden entirely with the real (AWS) backend.
+ * Demo bar. Public demo (/collect): data lives in this browser, one phone
+ * plays both roles. A real organization still on example data: says so, and
+ * on the admin screen the owner can wipe it and start for real (never on the
+ * collector's screen). Hidden otherwise.
  */
-export function DemoBar() {
+export function DemoBar({ admin = false }: { admin?: boolean }) {
   const { backend, session, refresh } = useCollect();
   const router = useRouter();
+  if (backend instanceof HttpBackend) return <ExampleDataBar backend={backend} admin={admin} />;
   if (!(backend instanceof LocalBackend) || !session) return null;
   const members = backend.demo.members();
   return (
@@ -112,11 +116,53 @@ export function DemoBar() {
   );
 }
 
-export function AdminLink() {
+function ExampleDataBar({ backend, admin }: { backend: HttpBackend; admin: boolean }) {
   const { session } = useCollect();
+  const [busy, setBusy] = useState(false);
+  if (!session?.org.demo) return null;
+  const owner = admin && session.member.role === "owner";
+  return (
+    <Box className="no-print" bg="#1a1b1e" c="white" px="sm" py={6}>
+      <Group justify="space-between" gap="xs" wrap="nowrap" maw={1100} mx="auto">
+        <Group gap={6} wrap="nowrap">
+          <Badge color="yellow" variant="filled" size="sm">
+            Example data
+          </Badge>
+          <Text size="xs" c="gray.4" lineClamp={1}>
+            Shared by everyone in {session.org.name}
+          </Text>
+        </Group>
+        {owner && (
+          <Button
+            size="compact-xs"
+            variant="subtle"
+            color="gray.4"
+            loading={busy}
+            onClick={async () => {
+              if (!confirm("Wipe the example data and start for real? Everything entered so far will be deleted.")) return;
+              setBusy(true);
+              try {
+                await backend.demo.reset();
+                window.location.reload();
+              } catch (e) {
+                setBusy(false);
+                alert(e instanceof Error ? e.message : String(e));
+              }
+            }}
+          >
+            Start for real
+          </Button>
+        )}
+      </Group>
+    </Box>
+  );
+}
+
+export function AdminLink() {
+  const { session, paths } = useCollect();
   if (!session || !isAdminRole(session.member.role)) return null;
   return (
-    <Button component={Link} href="/collect/admin" variant="light" size="compact-sm">
+    <Button component={Link} href={paths.admin} variant="light" size="compact-sm">
       Admin
     </Button>
   );

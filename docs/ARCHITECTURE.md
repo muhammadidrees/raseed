@@ -30,6 +30,25 @@ Why: Raseed was built as a contractor-invoice tool that keeps data in the browse
 
 ## 3. Target architecture (decided 8 Dec 2026)
 
+> **Update 9 Dec 2026 — Collect starts on Supabase, AWS stays the target.**
+> To get a shared, real version running now, the Collect API runs as a
+> Next.js route on Vercel (`app/api/collect`, pinned to `dub1` beside the
+> Supabase database in eu-west-1) over two plain-Postgres tables
+> (`collect_orgs`, `collect_receipts`; see `docs/collect/API.md` → Storage).
+> Sign-in is the existing Supabase email + password. Cost: $0 on Free for the
+> pilot, $25/month flat on Pro (with the spend cap on) before real money;
+> one Micro instance serves well over 100 buildings.
+>
+> Kept portable on purpose: phones never touch the database (RLS on, no
+> policies; only the server with the secret key); no Supabase-only features
+> (no Realtime, Edge Functions, Storage, or auth-tied RLS); the money logic is
+> TypeScript in `lib/collect/operations.ts` + `ledger.ts`; the database rules
+> are plain SQL + pgcrypto. Moving to the design below = copy the two tables
+> (`pg_dump`), implement `CollectStore` over `pg` in the Lambda, swap the
+> sign-in check, and point `NEXT_PUBLIC_COLLECT_API_URL` at API Gateway.
+> Cognito can migrate passwords at first sign-in (user-migration trigger), so
+> nobody has to reset.
+
 **Frontend on Vercel Pro (already paid). Backend fully on AWS, owned by us. No Neon, no Supabase for new work.**
 
 ```

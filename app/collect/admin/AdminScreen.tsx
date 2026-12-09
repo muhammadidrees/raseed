@@ -39,6 +39,7 @@ import {
   IconPrinter,
   IconShieldCheck,
   IconTrash,
+  IconUserCircle,
   IconX,
 } from "@tabler/icons-react";
 import { notifications } from "@mantine/notifications";
@@ -75,7 +76,7 @@ import { useCollect, useLoad } from "../CollectProvider";
 import { DemoBar, Muted, downloadText, monthTitle } from "../shared";
 
 export function AdminScreen() {
-  const { session } = useCollect();
+  const { session, paths } = useCollect();
   const [tab, setTab] = useState<string | null>("overview");
 
   if (!session) {
@@ -92,7 +93,7 @@ export function AdminScreen() {
         <Center h="80dvh" p="md">
           <Stack align="center">
             <Text>Only the committee / treasurer can open this.</Text>
-            <Button component={Link} href="/collect">
+            <Button component={Link} href={paths.collector}>
               Back
             </Button>
           </Stack>
@@ -103,11 +104,11 @@ export function AdminScreen() {
 
   return (
     <>
-      <DemoBar />
+      <DemoBar admin />
       <Container size="lg" py="md" px="sm">
         <Group justify="space-between" mb="md" className="no-print" wrap="nowrap">
           <Group gap="sm" wrap="nowrap">
-            <ActionIcon component={Link} href="/collect" variant="subtle" size="lg" aria-label="Collector screen">
+            <ActionIcon component={Link} href={paths.collector} variant="subtle" size="lg" aria-label="Collector screen">
               <IconArrowLeft size={20} />
             </ActionIcon>
             <Box>
@@ -115,6 +116,18 @@ export function AdminScreen() {
               <Muted>Admin · {session.member.name}</Muted>
             </Box>
           </Group>
+          {paths.account && (
+            <ActionIcon
+              component={Link}
+              href={paths.account}
+              variant="subtle"
+              size="lg"
+              aria-label="Account: password and sign out"
+              title="Account: password and sign out"
+            >
+              <IconUserCircle size={22} />
+            </ActionIcon>
+          )}
         </Group>
 
         <Tabs value={tab} onChange={setTab} keepMounted={false}>
