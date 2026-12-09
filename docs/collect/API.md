@@ -31,10 +31,10 @@ Lambda should call the same functions inside one Postgres transaction.
 
 | Method | Path | Body | Returns | Notes |
 | --- | --- | --- | --- | --- |
-| GET | `/session` | | `Session` | Org name, config, the signed-in member, `isAdmin`, `canRecordBank`. |
-| GET | `/board` | | `Board` | Status of every unit for the grid. |
+| GET | `/session` | | `Session` | The signed-in member and the org. |
+| GET | `/board` | | `Board` | Status of every unit for the grid, plus `config` (the screen shows only the methods `methodsFor(config, role)` allows, and line ticks when `config.chooseLines` or admin). |
 | GET | `/units/{unitId}` | | `UnitDetail` | Dues by month, recent receipts, pending bank payment. |
-| POST | `/payments` | `{ unitId, amount, mode: "cash"\|"bank", requestId }` | `RecordResult` | **Idempotent on `requestId`**: a retry returns the first result. Bank mode follows `config.bankPayments`, and with `collectors_checked` it returns a pending payment and no receipt. |
+| POST | `/payments` | `{ unitId, amount, mode, chargeIds?, requestId }` | `RecordResult` | **Idempotent on `requestId`**: a retry returns the first result. `mode` is a method id from `config.methods`: it must be enabled. For collectors, a non-cash method follows its `collectors` policy: `admins` → 403, `check` → pending payment and no receipt, `yes` → receipt. `chargeIds` earmarks the payment to those due lines (DESIGN.md §15.4). Collectors may send it only when `config.chooseLines`, and every id must still be due (else 400). |
 | POST | `/receipts/{docId}/undo` | `{}` | `ReceiptRecord` | Only the collector who issued it, within `UNDO_MINUTES` (5). Writes a cancel event with `undo: true`; the receipt is never deleted. |
 | GET | `/cash` | | `CashSummary` | The signed-in collector's cash in hand since their last handover. |
 
@@ -42,7 +42,7 @@ Lambda should call the same functions inside one Postgres transaction.
 
 | Method | Path | Body | Returns | Notes |
 | --- | --- | --- | --- | --- |
-| GET | `/dashboard` | | `Dashboard` | Totals, cash with collectors, pending bank payments, late fees awaiting approval. |
+| GET | `/dashboard` | | `Dashboard` | Totals, cash with collectors, pending bank payments, late fees awaiting approval, and one-time collections with their progress (`collections`, newest first). |
 | GET | `/defaulters` | | `UnitStatus[]` | Private to admins. |
 | GET | `/receipts` | | `ReceiptRecord[]` | Newest first, with cancelled status. |
 | POST | `/receipts/{docId}/cancel` | `{ reason }` | `ReceiptRecord` | A reason is required. The payment's money returns to dues. |
@@ -51,11 +51,28 @@ Lambda should call the same functions inside one Postgres transaction.
 | POST | `/late-fees/decisions` | `{ decisions: { unitId, month, apply }[] }` | 204 | Approval mode only. |
 | POST | `/charges/{chargeId}/waive` | `{ reason }` | 204 | Keeps the charge and marks it waived, with who, when and why. |
 | POST | `/handovers` | `{ collectorId, amount }` | 204 | The treasurer received cash from a collector. |
+| POST | `/collections` | `{ name, icon, note?, pricing, unitIds?, requestId }` | `OneTimeCollection` | One-time collection (DESIGN.md §15.6). `pricing` is a `fixed` / `by_choice` / `per_count` pricing (as in charges, without id/name/icon). Omit `unitIds` for every unit. Posts one `one_time` charge per paying unit now, under the current month; never repeats, never triggers a late fee. Fails if nobody would pay. Retrying with the same `requestId` returns the first collection. |
+| POST | `/collections/{id}/close` | `{ reason }` | `{ waived, reduced }` | Stop collecting: lines with nothing paid are waived with the reason; part-paid lines get `reduced.to` = what was paid (the charge keeps its id and original `amount`). |
 | GET | `/settings` | | `SettingsView` | |
-| PUT | `/settings` | `{ name, config: CollectConfig, applyToCurrentMonth }` | 204 | New prices apply from next month. With `applyToCurrentMonth`, they also reprice this month for units that have paid nothing toward it. Past months and issued receipts never change. |
-| PUT | `/units` | `{ units: Unit[] }` | 204 | Full list. Units with payments cannot be removed. Opening balances become an "Old dues" charge. |
+| PUT | `/settings` | `{ name, config: CollectConfig, applyToCurrentMonth }` | 204 | Normalised with `parseCollectConfig` (see Configuration below). New prices apply from next month. With `applyToCurrentMonth`, they also reprice this month for units that have paid nothing toward it. Past months and issued receipts never change. |
+| PUT | `/units` | `{ units: Unit[] }` | 204 | Full list; `Unit.values` holds each detail (option id, number, or boolean) keyed by field id. Units with payments cannot be removed. Opening balances become an "Old dues" charge. |
 | GET | `/export/receipts.csv` | | `text/csv` | One row per receipt, one column per charge. |
 | GET | `/ledger/verify` | | `LedgerCheck` | Recomputes every content hash and the chain. |
+
+## Configuration (`CollectConfig`)
+
+Each org's configuration is one JSON document. The model is explained in DESIGN.md §15, and `parseCollectConfig` in `ledger.ts` is the reference validator. Run it on every `PUT /settings`, and on read for older documents.
+
+- `fields: UnitField[]` — details per unit. `type` is one of `choice` (with `options[]`), `number` or `yesno`.
+- `charges: ChargeRule[]` — one of:
+  - `fixed { amount }`
+  - `by_choice { fieldId, amounts: { [optionId]: number } }`
+  - `per_count { fieldId, amount, free }`, which charges `amount × max(0, value − free)`; a yes/no value counts as 1 or 0.
+- `methods: PaymentMethod[]` — `{ id, name, icon, enabled, collectors: "admins" | "check" | "yes" }`. `cash` is always first and always on, and it is the only method counted in a collector's cash in hand.
+- `chooseLines: boolean` — whether collectors may earmark payments.
+- Schema-1 documents (`categories`, `by_category`, `per_count.countLabel`, `bankPayments`) are converted by `parseCollectConfig` and `migrateOrgData`. Unit `categoryId` / `counts` become `values`.
+
+Receipts issued from now on are snapshot `v: 2`, which adds `method` (the method's name at issue) after `mode`. Snapshots with `v: 1` keep verifying because their stored text is only re-hashed, never rebuilt.
 
 ## Public (no auth)
 
@@ -71,7 +88,10 @@ self-contained links that carry the snapshot and its hash.
 ## Storage mapping (Postgres)
 
 `OrgData` in `types.ts` is the local, single-document form of these tables:
-`collect_units`, `collect_charges`, `collect_payments`, `documents` (append-only:
+`collect_settings` (`config jsonb`), `collect_units` (`values jsonb`), `collect_charges`,
+`collect_payments` (`method text`, `charge_ids` for earmarks), `collect_collections`
+(one-time collections; their charges are `collect_charges` rows with `kind = 'one_time'`
+and `rule_id` = the collection id), `documents` (append-only:
 `snapshot_text`, `content_hash`, `prev_chain_hash`, `chain_hash`; UPDATE/DELETE
 revoked), `document_events`, `late_fee_decisions`, `handovers`, plus per-org
 `receipt_counter` and `chain_head` in `collect_settings`, updated with

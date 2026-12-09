@@ -26,13 +26,31 @@ import {
   IconBrandWhatsapp,
   IconCheck,
   IconClock,
+  IconSquare,
+  IconSquareCheckFilled,
   IconX,
 } from "@tabler/icons-react";
 import { newRequestId, type Board, type RecordResult } from "@/lib/collect/backend";
 import { fingerprint } from "@/lib/collect/documents";
-import { UNDO_MINUTES, formatAmount, formatMoney, monthLabel, monthOf, type ReceiptRecord, type UnitStatus } from "@/lib/collect/ledger";
+import {
+  UNDO_MINUTES,
+  formatAmount,
+  formatMoney,
+  methodsFor,
+  monthLabel,
+  monthOf,
+  type ReceiptRecord,
+  type UnitStatus,
+} from "@/lib/collect/ledger";
 import { receiptMessage, reminderMessage, whatsappHref } from "@/lib/collect/messages";
-import { isAdminRole, type CollectConfig, type PaymentMode } from "@/lib/collect/types";
+import {
+  CASH_METHOD_ID,
+  isAdminRole,
+  receiptMethodName,
+  type CollectConfig,
+  type PaymentMethod,
+  type PaymentMode,
+} from "@/lib/collect/types";
 import { useCollect, useLoad } from "./CollectProvider";
 import { AdminLink, COLORS, DemoBar, monthTitle, toneOf, useTicker } from "./shared";
 
@@ -271,8 +289,12 @@ function CollectSheet({ unitId, board, onClose }: { unitId: string; board: Board
   const detail = useLoad((b) => b.unit(unitId), [unitId]);
   const cfg = board.config;
   const cur = cfg.currency;
-  const canBank = isAdminRole(board.me.role) || cfg.bankPayments !== "admins";
-  const [mode, setMode] = useState<PaymentMode>("cash");
+  // Only the methods this person may use; with cash alone there is no choice to show.
+  const methods = methodsFor(cfg, board.me.role);
+  const canChoose = cfg.chooseLines || isAdminRole(board.me.role);
+  const [mode, setMode] = useState<PaymentMode>(CASH_METHOD_ID);
+  // Lines the payer is NOT paying now (unticked). Everything starts ticked.
+  const [skipped, setSkipped] = useState<Set<string>>(() => new Set());
   const [custom, setCustom] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<RecordResult | null>(null);
@@ -300,8 +322,16 @@ function CollectSheet({ unitId, board, onClose }: { unitId: string; board: Board
   if (done) return <DoneScreen result={done} status={status} config={cfg} onClose={onClose} />;
 
   const total = status.totalDue;
+  const picked = status.due.filter((l) => !skipped.has(l.chargeId));
+  const pickedTotal = picked.reduce((a, l) => a + l.amount, 0);
   const customAmount = custom === null ? null : Number(custom || 0);
-  const amountToRecord = customAmount ?? total;
+  const amountToRecord = customAmount ?? pickedTotal;
+  const toggle = (chargeId: string) => {
+    const next = new Set(skipped);
+    if (next.has(chargeId)) next.delete(chargeId);
+    else next.add(chargeId);
+    setSkipped(next);
+  };
   const remindHref =
     total > 0
       ? whatsappHref(
@@ -368,38 +398,40 @@ function CollectSheet({ unitId, board, onClose }: { unitId: string; board: Board
             </Paper>
           ) : (
             <Stack gap="md">
+              {canChoose && byMonth.length > 0 && (status.due.length > 1 || skipped.size > 0) && (
+                <Text size="sm" c="dimmed" ta="center">
+                  ✓ = paying now · tap a line to leave it for later
+                </Text>
+              )}
               {byMonth.map(([key, lines]) => (
                 <Paper key={key} withBorder radius="lg" p="sm">
                   <Text fw={700} c="dimmed" size="sm" mb={4}>
                     {monthTitle(lines[0].month, lines[0].kind)}
                   </Text>
                   {lines.map((l) => (
-                    <Group key={l.chargeId} justify="space-between" py={4} wrap="nowrap">
-                      <Group gap="sm" wrap="nowrap">
-                        <Text fz={28} lh={1}>
-                          {l.icon}
-                        </Text>
-                        <Text fz={18}>{l.name}</Text>
-                      </Group>
-                      <Text fz={24} fw={700}>
-                        {formatAmount(l.amount)}
-                      </Text>
-                    </Group>
+                    <DueRow key={l.chargeId} line={l} choosable={canChoose} paying={!skipped.has(l.chargeId)} onToggle={() => toggle(l.chargeId)} />
                   ))}
                 </Paper>
               ))}
-              <Group justify="space-between" px="sm">
+              <Group justify="space-between" px="sm" wrap="nowrap">
                 <Text fz={22} fw={700}>
                   کل
                 </Text>
-                <Text fz={40} fw={800}>
-                  {formatMoney(total, cur)}
-                </Text>
+                <Box ta="right">
+                  <Text fz={40} fw={800} lh={1.1}>
+                    {formatMoney(pickedTotal, cur)}
+                  </Text>
+                  {skipped.size > 0 && (
+                    <Text size="sm" c="dimmed">
+                      {formatMoney(total - pickedTotal, cur)} left for later · باقی
+                    </Text>
+                  )}
+                </Box>
               </Group>
             </Stack>
           )
         ) : (
-          <NumberPad value={custom} onChange={setCustom} currency={cur} total={total} />
+          <NumberPad value={custom} onChange={setCustom} currency={cur} total={pickedTotal} />
         )}
 
         {detail.receipts.length > 0 && custom === null && (
@@ -412,19 +444,20 @@ function CollectSheet({ unitId, board, onClose }: { unitId: string; board: Board
       </Box>
 
       <Stack gap="sm" p="md" style={{ borderTop: "1px solid #eee" }}>
-        {canBank && (
-          <SimpleGrid cols={2} spacing="sm">
-            {(["cash", "bank"] as const).map((m) => (
+        {methods.length > 1 && (
+          <SimpleGrid cols={Math.min(methods.length, 3)} spacing="sm">
+            {methods.map((m) => (
               <Button
-                key={m}
+                key={m.id}
                 size="lg"
                 h={56}
-                variant={mode === m ? "filled" : "default"}
+                px={6}
+                variant={mode === m.id ? "filled" : "default"}
                 color="dark"
-                onClick={() => setMode(m)}
-                styles={{ label: { fontSize: 20 } }}
+                onClick={() => setMode(m.id)}
+                styles={{ label: { fontSize: methods.length > 2 ? 16 : 20, whiteSpace: "normal", lineHeight: 1.1 } }}
               >
-                {m === "cash" ? "💵 کیش" : "🏦 بینک"}
+                {methodButtonLabel(m)}
               </Button>
             ))}
           </SimpleGrid>
@@ -439,8 +472,10 @@ function CollectSheet({ unitId, board, onClose }: { unitId: string; board: Board
           styles={{ label: { fontSize: 26 } }}
           onClick={async () => {
             setBusy(true);
+            // Earmark only when something was unticked; otherwise the payment clears the oldest dues first.
+            const chargeIds = skipped.size > 0 ? picked.map((l) => l.chargeId) : undefined;
             const r = await run(() =>
-              backend.recordPayment({ unitId, amount: amountToRecord, mode, requestId: requestId.current }),
+              backend.recordPayment({ unitId, amount: amountToRecord, mode, chargeIds, requestId: requestId.current }),
             );
             setBusy(false);
             if (r) setDone(r);
@@ -463,7 +498,7 @@ function ReceiptLine({ record, phone }: { record: ReceiptRecord; phone?: string 
     <Group justify="space-between" wrap="nowrap" style={{ opacity: record.cancelled ? 0.5 : 1 }}>
       <Text size="sm" c="dimmed">
         {s.no} · {new Date(s.issuedAt).toLocaleDateString("en-GB")} · {formatMoney(s.amount, s.currency)}
-        {s.mode === "bank" ? " · 🏦" : ""}
+        {s.mode !== CASH_METHOD_ID ? ` · ${receiptMethodName(s)}` : ""}
       </Text>
       {record.cancelled ? (
         <Badge color="gray" size="sm">
@@ -501,6 +536,7 @@ function DoneScreen({
   const now = useTicker();
   const [undone, setUndone] = useState(false);
   const cur = config.currency;
+  const method = config.methods.find((m) => m.id === result.payment.mode);
 
   if (!result.receipt) {
     return (
@@ -509,10 +545,10 @@ function DoneScreen({
           <IconClock size={80} color="white" />
         </Center>
         <Text fz={34} fw={800}>
-          {formatMoney(result.payment.amount, cur)} 🏦
+          {formatMoney(result.payment.amount, cur)} {method?.icon ?? "🏦"}
         </Text>
         <Text fz={20} fw={700} ta="center">
-          {config.unitWord} {status.unit.label} — sent to the treasurer to check the bank
+          {config.unitWord} {status.unit.label} — sent to the treasurer to check {method?.name ?? "the bank"}
         </Text>
         <Text c="dimmed" ta="center">
           The receipt goes out once it&apos;s confirmed.
@@ -685,5 +721,49 @@ function NumberPad({
         ))}
       </SimpleGrid>
     </Stack>
+  );
+}
+
+/** Cash and bank keep their Urdu labels; other methods show their own name. */
+function methodButtonLabel(m: PaymentMethod): string {
+  if (m.id === CASH_METHOD_ID) return "💵 کیش";
+  if (m.id === "bank") return "🏦 بینک";
+  return `${m.icon} ${m.name}`;
+}
+
+/** One due line. When the payer may choose, tapping it moves it between "paying now" and "later". */
+function DueRow({
+  line,
+  choosable,
+  paying,
+  onToggle,
+}: {
+  line: UnitStatus["due"][number];
+  choosable: boolean;
+  paying: boolean;
+  onToggle: () => void;
+}) {
+  const body = (
+    <Group justify="space-between" py={4} wrap="nowrap" style={{ opacity: paying ? 1 : 0.45 }}>
+      <Group gap="sm" wrap="nowrap">
+        {choosable &&
+          (paying ? <IconSquareCheckFilled size={28} color="#2f9e5b" /> : <IconSquare size={28} color="#868e96" />)}
+        <Text fz={28} lh={1}>
+          {line.icon}
+        </Text>
+        <Text fz={18} td={paying ? undefined : "line-through"}>
+          {line.name}
+        </Text>
+      </Group>
+      <Text fz={24} fw={700} td={paying ? undefined : "line-through"}>
+        {formatAmount(line.amount)}
+      </Text>
+    </Group>
+  );
+  if (!choosable) return body;
+  return (
+    <UnstyledButton w="100%" onClick={onToggle} aria-pressed={paying} aria-label={`${line.name} ${paying ? "paying now" : "later"}`}>
+      {body}
+    </UnstyledButton>
   );
 }

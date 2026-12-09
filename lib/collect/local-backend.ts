@@ -11,22 +11,27 @@ import type {
   Board,
   CashSummary,
   CollectBackend,
+  CreateCollectionInput,
   LedgerCheck,
+  RecordPaymentInput,
   RecordResult,
   Session,
   SettingsView,
   UnitDetail,
 } from "./backend";
 import { encodeShared, type StatementSnapshot } from "./documents";
-import { exampleOrg } from "./example";
+import { TEMPLATES, templateOrg, type TemplateId } from "./templates";
 import {
   CollectError,
+  migrateOrgData,
   addMonths,
   allStatuses,
   bringUpToDate,
   cancelReceipt,
   cashInHand,
+  closeCollection,
   confirmHandover,
+  createCollection,
   confirmPendingPayment,
   dashboard,
   decideLateFee,
@@ -48,10 +53,12 @@ import {
   type ReceiptRecord,
   type UnitStatus,
 } from "./ledger";
-import { isAdminRole, type CollectConfig, type Member, type Month, type OrgData, type Unit } from "./types";
+import { CASH_METHOD_ID, isAdminRole, type CollectConfig, type Member, type Month, type OrgData, type Unit } from "./types";
 
 const KEY = "raseed.collect.poc.v1";
 const ACTOR_KEY = "raseed.collect.poc.actor";
+/** Which starting template the demo builds after a reset. */
+const TEMPLATE_KEY = "raseed.collect.poc.template";
 
 const clone = <T>(x: T): T => structuredClone(x);
 const origin = () => (typeof window !== "undefined" ? window.location.origin : "");
@@ -64,11 +71,12 @@ export class LocalBackend implements CollectBackend {
     let org: OrgData | null = null;
     try {
       const raw = localStorage.getItem(KEY);
-      if (raw) org = JSON.parse(raw) as OrgData;
+      // Older saved data (schema 1) is converted, not thrown away.
+      if (raw) org = migrateOrgData(JSON.parse(raw), now);
     } catch {
       org = null;
     }
-    if (!org || org.schema !== 1) org = exampleOrg(now);
+    if (!org) org = templateOrg(this.template(), now);
     bringUpToDate(org, now);
     this.write(org);
     return org;
@@ -76,6 +84,11 @@ export class LocalBackend implements CollectBackend {
 
   private write(org: OrgData) {
     localStorage.setItem(KEY, JSON.stringify(org));
+  }
+
+  private template(): TemplateId {
+    const t = localStorage.getItem(TEMPLATE_KEY);
+    return TEMPLATES.some((x) => x.id === t) ? (t as TemplateId) : "building";
   }
 
   private actor(org: OrgData): Member {
@@ -139,7 +152,7 @@ export class LocalBackend implements CollectBackend {
     });
   }
 
-  async recordPayment(input: { unitId: string; amount: number; mode: "cash" | "bank"; requestId: string }): Promise<RecordResult> {
+  async recordPayment(input: RecordPaymentInput): Promise<RecordResult> {
     return this.change((org, actor, now) => {
       const payment = recordPayment(org, actor, input, now);
       const doc = payment.docId ? org.documents.find((d) => d.id === payment.docId) : undefined;
@@ -159,7 +172,7 @@ export class LocalBackend implements CollectBackend {
     const me = this.actor(org);
     const last = org.handovers.filter((h) => h.collectorId === me.id).sort((a, b) => b.at.localeCompare(a.at))[0];
     const receipts = org.payments
-      .filter((p) => p.by === me.id && p.mode === "cash" && p.status === "issued" && (!last || p.at > last.at))
+      .filter((p) => p.by === me.id && p.mode === CASH_METHOD_ID && p.status === "issued" && (!last || p.at > last.at))
       .map((p) => receiptRecord(org, org.documents.find((d) => d.id === p.docId)!))
       .sort((a, b) => b.doc.no - a.doc.no);
     return clone({
@@ -220,6 +233,14 @@ export class LocalBackend implements CollectBackend {
 
   async confirmHandover(collectorId: string, amount: number): Promise<void> {
     this.change((org, actor, now) => confirmHandover(org, actor, collectorId, amount, now));
+  }
+
+  async createCollection(input: CreateCollectionInput) {
+    return this.change((org, actor, now) => createCollection(org, actor, input, now));
+  }
+
+  async closeCollection(id: string, reason: string) {
+    return this.change((org, actor, now) => closeCollection(org, actor, id, reason, now));
   }
 
   async settings(): Promise<SettingsView> {
@@ -304,7 +325,10 @@ export class LocalBackend implements CollectBackend {
   readonly demo = {
     members: (): Member[] => clone(this.read().members),
     actAs: (memberId: string) => localStorage.setItem(ACTOR_KEY, memberId),
-    reset: () => {
+    template: (): TemplateId => this.template(),
+    /** Start again as a building, committee or academy (default: the current one). */
+    reset: (template?: TemplateId) => {
+      if (template) localStorage.setItem(TEMPLATE_KEY, template);
       localStorage.removeItem(KEY);
       localStorage.removeItem(ACTOR_KEY);
     },

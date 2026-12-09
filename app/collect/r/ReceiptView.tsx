@@ -5,7 +5,7 @@ import { Box, Button, Center, Container, Divider, Group, Paper, Stack, Text } fr
 import { IconAlertTriangle, IconPrinter, IconShieldCheck } from "@tabler/icons-react";
 import { decodeSharedReceipt, fingerprint } from "@/lib/collect/documents";
 import { formatMoney, monthLabel } from "@/lib/collect/ledger";
-import { OPENING_RULE_ID } from "@/lib/collect/types";
+import { OPENING_RULE_ID, receiptMethodName } from "@/lib/collect/types";
 
 /**
  * Public receipt page — opens from WhatsApp on any phone, no login.
@@ -80,7 +80,7 @@ export function ReceiptView() {
             </Text>
             <Text size="sm" c="dimmed">
               {s.unitWord} {s.unit}
-              {s.resident ? ` · ${s.resident}` : ""} · {s.mode === "cash" ? "Cash" : "Bank transfer"}
+              {s.resident ? ` · ${s.resident}` : ""} · {receiptMethodName(s)}
             </Text>
             <Text size="sm" c="dimmed">
               Collected by: {s.collectedBy}

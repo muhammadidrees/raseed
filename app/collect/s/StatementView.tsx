@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { Box, Center, Container, Divider, Group, Paper, Stack, Text } from "@mantine/core";
 import { decodeStatement } from "@/lib/collect/documents";
 import { formatMoney, monthLabel } from "@/lib/collect/ledger";
+import { receiptMethodName } from "@/lib/collect/types";
 
 /** "How much do I owe?" — the payer's statement, opened from a WhatsApp reminder. */
 export function StatementView() {
@@ -77,7 +78,7 @@ export function StatementView() {
               {s.recent.map((r) => (
                 <Group key={r.no} justify="space-between">
                   <Text size="sm">
-                    {r.no} · {new Date(r.at).toLocaleDateString("en-GB")} · {r.mode === "cash" ? "Cash" : "Bank"}
+                    {r.no} · {new Date(r.at).toLocaleDateString("en-GB")} · {receiptMethodName({ mode: r.mode })}
                   </Text>
                   <Text size="sm" fw={600}>
                     {formatMoney(r.amount, s.currency)}

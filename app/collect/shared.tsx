@@ -3,8 +3,9 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Badge, Box, Button, Group, SegmentedControl, Text } from "@mantine/core";
+import { Badge, Box, Button, Group, Menu, SegmentedControl, Text } from "@mantine/core";
 import { LocalBackend } from "@/lib/collect/local-backend";
+import { TEMPLATES } from "@/lib/collect/templates";
 import { monthLabel, type UnitStatus } from "@/lib/collect/ledger";
 import { isAdminRole, type Month } from "@/lib/collect/types";
 import { useCollect } from "./CollectProvider";
@@ -78,19 +79,34 @@ export function DemoBar() {
             }}
           />
         </Group>
-        <Button
-          size="compact-xs"
-          variant="subtle"
-          color="gray.4"
-          onClick={() => {
-            if (!confirm("Start the demo again with the example building? Everything entered will be lost.")) return;
-            backend.demo.reset();
-            refresh();
-            router.push("/collect");
-          }}
-        >
-          Reset
-        </Button>
+        <Menu position="bottom-end" withinPortal>
+          <Menu.Target>
+            <Button size="compact-xs" variant="subtle" color="gray.4">
+              Reset
+            </Button>
+          </Menu.Target>
+          <Menu.Dropdown>
+            <Menu.Label>Start the demo again as…</Menu.Label>
+            {TEMPLATES.map((t) => (
+              <Menu.Item
+                key={t.id}
+                leftSection={<Text fz={18}>{t.icon}</Text>}
+                rightSection={backend.demo.template() === t.id ? <Badge size="xs">now</Badge> : null}
+                onClick={() => {
+                  if (!confirm(`Start again as "${t.name}"? Everything entered in this demo will be lost.`)) return;
+                  backend.demo.reset(t.id);
+                  refresh();
+                  router.push("/collect");
+                }}
+              >
+                <Text size="sm">{t.name}</Text>
+                <Text size="xs" c="dimmed">
+                  {t.description}
+                </Text>
+              </Menu.Item>
+            ))}
+          </Menu.Dropdown>
+        </Menu>
       </Group>
     </Box>
   );

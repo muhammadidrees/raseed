@@ -45,18 +45,19 @@ The product succeeds if, after one month in a real building, **the notepad and t
 Getting this right is the most important decision. The prototype computed everything on the fly from today's rules; that is **wrong** for money (see §9). The server version uses a **ledger**, like a bank statement:
 
 - **Organization** — one building / committee / academy. Tenant boundary.
-- **Unit** — who owes: a flat, a member, a student. Has a label (`702`), optional group (`Floor 7`), optional category (`Big flat`), optional counts (`Cars: 2`), contact (name, WhatsApp).
-- **Charge rule** — how dues are created each month: *fixed*, *by category*, or *amount × count*. Rules have an **effective-from month**; changing the amount creates a new version, never rewrites the past.
+- **Unit** — who owes: a flat, a member, a student. Has a label (`702`), optional group (`Floor 7`), the **details** the org records about it (`Size: Big`, `Parking slots: 2`, `Generator: yes`; see §15), contact (name, WhatsApp).
+- **Charge rule** — how dues are created each month: *same for all*, *depends on a choice detail*, or *per number / yes detail, first N free* (§15). Rules have an **effective-from month**; changing the amount creates a new version, never rewrites the past.
 - **Ledger entries** (per unit):
   - **Charge** (+): monthly dues, late fee, one-time charge, opening balance.
   - **Payment** (−): a receipt.
   - **Adjustment** (±): waiver, discount, correction — always with a reason and who did it.
-- **Balance** = sum of entries. Allocation for display: payments settle the **oldest** charges first.
+- **Balance** = sum of entries. Allocation for display: payments settle the **oldest** charges first, unless the payment was for specific lines the collector ticked (§15.4).
 - **Handover** — collector → treasurer cash transfer, confirmed by the treasurer.
 - **Receipt** — a **locked document**: everything printed on it is frozen at the moment it is issued, fingerprinted with a SHA-256 hash and chained to the previous receipt. Changing prices, rules, the flat's resident or the receipt design never changes an issued receipt. It can only gain a status (e.g. **Cancelled**), never be edited. See §14.
 - **Org settings** chosen by the admin during setup (and changeable later, effective from the next month):
   - **Late fee mode** — *Automatic* (added after the due day, admin can waive) or *Needs approval* (admin reviews a list each month and taps Apply / Skip; until applied, nobody owes it).
-  - **Who can record bank payments** — *Admins only* or *Admins and collectors*. If collectors can, the admin also picks: *issue receipt immediately* or *issue after an admin checks the bank* (default).
+  - **Payment methods** — Cash plus the methods the org accepts (Bank transfer, JazzCash, Easypaisa, any it adds). For each non-cash method: off, *admins only*, *collectors — receipt after an admin checks* (default), or *collectors — receipt at once*. Cash only = the collector never sees a choice (§15).
+  - **Collectors can choose what is being paid** — on: each due line has a tick, unticked lines stay due. Off: always oldest first (§15.4).
 
 Everything the user sees (receipt, statement, grid, report) is a view of this ledger. Nothing is ever deleted; corrections are new entries.
 
@@ -64,6 +65,7 @@ Everything the user sees (receipt, statement, grid, report) is a view of this le
 - Monthly charges for month M are created on the **1st of M** (lazily, the first time anyone opens the org that month — idempotent, so no cron is needed).
 - Late fee for month M: after the due day, if M is not fully paid — *Automatic* mode creates the charge; *Needs approval* mode puts the unit on the admin's **Late fees to review** list instead (Apply all / Apply / Skip; a skip is recorded so it isn't asked again).
 - Charges are **never** created for months before the org's start month. Old arrears come in as an **opening balance**.
+- A **one-time collection** (emergency repair, generator petrol) is posted the moment an admin creates it, once, under the current month. It never repeats and never triggers a late fee (§15.6).
 
 ---
 
@@ -159,7 +161,7 @@ Unit states: **green ✓** paid · **orange** partly paid · **red** unpaid · *
 For orgs with one group (a committee), the floor row is hidden. For big orgs (> ~150 units) add a **🔢 number search** (type 702 on the number pad).
 
 ### 5.2 Unit → collect
-Breakdown by month with icons and amounts, big total, 💵 Cash / 🏦 Bank, one green **✓ Rs 12,500 وصول** button, and "other amount" number pad. Shows last 3 receipts with a resend button.
+Breakdown by month with icons and amounts, big total, one button per payment method the collector may use (💵 Cash / 🏦 Bank / 📱 JazzCash…; hidden when cash is the only one), one green **✓ Rs 12,500 وصول** button, and "other amount" number pad. When the org lets collectors choose what is paid, every line has a tick: tapping a line greys it out and the total drops (§15.4). Shows last 3 receipts with a resend button.
 
 ### 5.3 After recording
 Big ✓, amount, receipt number, **WhatsApp** button (opens the payer's chat if a number is saved, otherwise the contact picker), and **↩ Undo** for **5 minutes** (wrong flat / wrong amount — the most common honest mistake). After 5 minutes only an admin can cancel, with a reason. Undo does not delete anything: the receipt keeps its number and gets a *Cancelled — undone by collector* event, so the number sequence has no gaps (§14).
@@ -189,8 +191,8 @@ Phone-first (the treasurer is on WhatsApp all day); works on laptop too.
 This month: collected / expected (%), outstanding total, cash with collectors, last receipts, **defaulters list with Remind buttons**.
 
 ### 6.3 Everything else
-- **Units**: list, edit, pause (vacant), category/count changes take effect from the current month.
-- **Rules**: change an amount → "from which month?" (default: next month).
+- **Units**: list, edit, pause (vacant); one column per detail (§15). Detail changes take effect from the current month if it isn't paid yet.
+- **Settings**: details, charges, late fee, payment methods, collecting options (§15); change an amount → "from which month?" (default: next month). Each charge shows a live "paid by N flats · Rs X a month" preview.
 - **One-time charge**: "Lift repair Rs 2,000 — all flats — January".
 - **Record bank payment**: pick unit, amount, date, reference.
 - **Adjust**: waive late fee, discount, correction — reason required.
@@ -207,8 +209,9 @@ This month: collected / expected (%), outstanding total, cash with collectors, l
 |---|---|---|
 | See units, balances, own receipts | ✓ | ✓ |
 | Record cash payment | ✓ | ✓ |
-| Record bank payment | if the org allows it (setting) | ✓ |
-| Confirm a collector's bank payment | — | ✓ |
+| Record bank / JazzCash / other method | per method: no, admin checks first, or receipt at once (setting) | ✓ (if the method is on) |
+| Choose which lines a payment is for | if the org allows it (setting) | ✓ |
+| Confirm a collector's non-cash payment | — | ✓ |
 | Review / apply late fees (approval mode) | — | ✓ |
 | See / print defaulter list | — | ✓ |
 | Undo own receipt within 5 min | ✓ | ✓ |
@@ -240,6 +243,11 @@ Enforced in the database (row-level security + functions), not just hidden in th
 | Collector's phone lost | Admin revokes; data is on the server, nothing lost. |
 | Org started mid-year with old arrears | Opening balance per unit. |
 | Rule removed | Stops future charges; past charges stay. |
+| One parking slot is included, a second costs extra | Detail *Parking slots* (number) on each flat; charge *Extra parking* = amount per slot, **first 1 free**. Flats with one slot never get the line (§15). |
+| Pays maintenance but not parking (disputed / later) | Collector unticks the parking lines (if the org allows choosing). Receipt lists only maintenance; parking stays due and the flat stays red. |
+| Earmarked line later waived | That payment's money falls back to oldest-first; totals unchanged. |
+| Flat gives up its second slot | Admin sets *Parking slots* to 1 → no extra parking from next month (or this month if unpaid). Already posted months stay; waive with a reason if the committee agrees. |
+| Building takes only cash | Turn off every non-cash method; the collector screen shows no method choice. |
 
 ---
 
@@ -311,6 +319,8 @@ Phase 1a is roughly 1–1.5 weeks; 1b roughly 2–3 weeks. It should not start u
 5. **Locked receipts** — every issued receipt is immutable, hashed and chained; status changes are separate events (§14).
 6. **Portability** — build so the whole system can move to AWS without a rewrite ([`ARCHITECTURE.md`](../ARCHITECTURE.md)).
 7. Still open: **pricing** — free for the first building; decide after Phase 2 based on what a committee says it would pay.
+8. **Configuration is data, not code or formulas** — details + three pricing kinds + payment methods cover every org we've looked at (§15).
+9. **Choosing what is paid** — a per-org setting; oldest-first stays the default when nothing is unticked (§15.4).
 
 ---
 
@@ -334,3 +344,102 @@ Phase 1a is roughly 1–1.5 weeks; 1b roughly 2–3 weeks. It should not start u
 **Receipt numbers** stay sequential per organization (R-0001, R-0002…), assigned inside the same transaction, so there are no gaps or duplicates. A cancelled receipt keeps its number; the payment it recorded is reversed by a ledger entry that points to it.
 
 **Old invoices (contractor side):** under the privacy rule, contractor invoices stay in the browser. If wanted later, export can store only the invoice's fingerprint and number (no contents) so a client can verify a PDF — optional, not part of Collect.
+
+---
+
+## 15. Fitting every organization — the configuration model
+
+Status: built in the proof of concept, 8 Dec 2026.
+
+**The problem.** No two buildings charge alike. In ours, every flat gets one parking slot with maintenance, and only flats with a second slot pay for it. Others charge parking per car, maintenance by size or by sq ft, a generator connection only some flats have; some take only cash, others bank or JazzCash. Committees and academies differ again. Two tempting answers are both wrong: a **form/formula builder** turns the treasurer into a programmer, and **a hard-coded "building" setup** breaks on the first real building.
+
+### 15.1 What other products do (research, Dec 2026)
+
+- **Society ERPs** (ADDA, MyGate) build each bill from named **charge heads** (maintenance, parking, sinking fund, water). Each head has a **calculation type**: same amount, amount **by flat type** (1BHK/2BHK), **area-based** (rate × sq ft) or **meter-based** (rate × reading). Parking is normally charged **per slot**. Heads can be limited to some flats by filters (tower, owner/tenant), and flat-wise amounts can be typed in.
+- **School fee systems** use **fee heads**, **fee slabs** by class, **optional heads** (transport, meals) that only some students take, and **concessions**.
+- **Property tools** (Buildium, Property Vista) let admins add **custom fields** to units (text / number / select) and attach optional features (parking, storage) as recurring charges.
+- **Payment allocation**: HOA, strata and Indian society tools apply a payment to the **oldest dues first** by default. The payer may **earmark** it to specific bills, and the receipt shows what it covered. Some associations require oldest-first by resolution, so earmarking must be optional.
+- **Pakistan**: recurring dues are paid in cash, by bank transfer, and with mobile wallets (JazzCash, Easypaisa, Raast). Local tools (e.g. Wasooli) send bills and receipts on WhatsApp and reconcile wallet payments.
+
+Sources: ADDA billing guide and blog, MyGate admin help (invoice item types, applicable members), Buildium and Property Vista feature pages, eSchool / Weblink / Entab fee modules, PayHOA, Infor billing docs, strata Q&A, Wasooli.Online.
+
+### 15.2 Our model — five building blocks, all data
+
+1. **Words**: what a unit and a group are called (Flat / Floor, Member / Round, Student / Class) and the currency.
+2. **Details** (`config.fields`): what the org records about each unit. Each detail becomes a column on the Flats screen.
+
+   | Type | Examples | Flats screen |
+   |---|---|---|
+   | Choice | Size: Big / Small · Block: A / B · Class: 1–10 · Owner / Tenant | dropdown |
+   | Number | Parking slots · Cars · Area (sq ft) · Children | number box |
+   | Yes / No | Generator connection · Van service · Gym | switch |
+
+3. **Charges** (`config.charges`): each charge is one line on the receipt, with its icon, priced one of three ways:
+
+   | Pricing | Amount each month | Covers |
+   |---|---|---|
+   | Same for all | `amount` | service charge, committee share, donation |
+   | Depends on a choice | the amount set for the unit's option (0 = doesn't pay) | maintenance by size, tuition by class, block-wise charges |
+   | Per number / yes | `amount × max(0, value − first N free)`; *Yes* counts as 1 | **extra parking (first slot free)**, parking per car, area-based maintenance, generator, van |
+
+   "Only some units pay this" needs no filter. Those units are the ones whose choice has an amount, or whose number / yes is above zero. The Settings screen shows a live **"paid by N flats · Rs X a month"** under every charge, so the admin sees the effect before saving.
+4. **Late fee**: automatic or by approval (§3).
+5. **Payment methods** (`config.methods`): Cash (always on) plus a list the admin edits. It starts with Bank transfer, JazzCash and Easypaisa, and the admin can add Cheque, Raast, etc. Each non-cash method is **off**, **admins only**, **collectors — receipt after an admin checks** or **collectors — receipt at once**. Only cash adds to the collector's cash in hand. If cash is the only method available to someone, they never see a choice.
+
+Plus one **collecting** option: *collectors can choose what is being paid* (§15.4).
+
+### 15.3 Worked examples
+
+| Organization | Details | Charges | Methods |
+|---|---|---|---|
+| **Our building** | Size (Big / Small); Parking slots (number) | Maintenance: depends on Size (5,000 / 3,000). Extra parking: Rs 1,000 per parking slot, first 1 free | Cash; Bank (admin checks) |
+| Building with sq-ft billing | Area (number) | Maintenance: Rs 4 × Area; Parking: per Cars | Cash; Bank; JazzCash |
+| Committee (BC) | — | Share: same for all | Cash; JazzCash at once |
+| Academy | Class (choice); Van (yes/no) | Tuition: depends on Class; Van: Rs 3,000 × Van | Cash; Bank |
+| Mosque / welfare fund | — | Monthly chanda: same for all | Cash |
+
+### 15.4 Choosing what is paid (earmarking)
+
+- **Default** (setting off, or nothing unticked): a payment settles the oldest dues first, and any extra becomes advance.
+- **Setting on**: on the collector's screen every due line starts ticked. Tapping a line greys it out and the total drops. The payment is recorded with the ticked charge ids. It settles those lines first; only money above them (via *other amount*) goes oldest-first and then to advance. The receipt lists exactly what was paid. Unticked lines stay due: the flat stays red, and they count toward late fees. Admins can always choose; only admins can *waive*.
+- **Allocation is computed, never stored.** Earmarked payments are applied to their lines first, then all other money oldest-first. If an earmarked line is later waived, that money falls back to oldest-first. Totals never change; only which line shows as open.
+
+### 15.5 Changing the configuration safely
+
+- Saving never changes issued receipts or posted months. New prices apply from next month, or from this month for units that have paid nothing toward it.
+- A detail, or a choice option, that a unit uses can't be removed. A charge can be removed, which stops future charges.
+- Renaming a charge or method affects future receipts only: receipts freeze names, and v2 receipts also freeze the method's name.
+- Old configurations are converted on read and keep working (`parseCollectConfig` / `migrateOrgData`): `categories` + `by_category` become a *choice* detail, `per_count` gets its own *number* detail, and `bankPayments` becomes the Bank method's policy.
+
+### 15.6 One-time collections (emergency and "random" funds)
+
+**The problem.** Sometimes money is needed once: the generator breaks down and petrol is needed, the water tank must be repaired, a guard leaves and gets a gift. The committee asks every flat for, say, Rs 5,000 *this month only*. It is not maintenance and must not look like it.
+
+**What others do.** MyGate lets an admin raise a "one-time fund collection / ad hoc invoice" from the same invoice template, with the cycle set to one-time. HOA tools call it a **special assessment**: a total cost split equally, or by unit size, announced with its purpose, total and per-unit amount. Sources: [MyGate admin help](https://adminfaq.mygate.com/articles/131047-how-to-raise-one-time-fund-collection-or-ad-hoc-invoice), [Buildium](https://www.buildium.com/blog/hoa-special-assessment/), [Rocket Mortgage](https://www.rocketmortgage.com/learn/hoa-special-assessment).
+
+**Our model.** A one-time collection is an event, not a rule, so it lives outside `CollectConfig` (`OrgData.collections`):
+
+- The admin gives it a **name and icon** ("⛽ Generator petrol"), an optional **why** (for the announcement), the **amount** and **who pays**.
+- The amount is priced with the same three kinds as monthly charges (§15.2): same for all, depends on a choice (Big 6,000 / Small 4,000), or per number / yes. For *same for all* the admin can type a **total to split** instead; it is divided by the number of units paying and rounded up to the next 10.
+- **Who pays**: all units, or only the units the admin picks.
+- Saving **posts one charge per paying unit immediately**, under the current month, with kind `one_time` and the collection's id as its rule id. Units added later are not charged. It is never posted again.
+- On the collector screen it is just another line under the month (with its own icon), so it can be ticked or left for later like any line (§15.4). Receipts, statements and the CSV show it by name; the CSV gets a column for it.
+- **Late fees ignore it.** A month counts as late only if its regular dues (and older ones) weren't settled by the due day. Money earmarked to a one-time line doesn't count as maintenance paid. Unearmarked money settles regular dues before one-time lines in the same month.
+- **"Paid up to"** follows the regular dues. An unpaid one-time line shows in the balance, not as an unpaid month.
+- **It can't be edited.** If it was wrong, or enough has been collected, the admin **stops** it (with a reason). Nobody owes the unpaid part any more: lines with nothing paid are waived; a part-paid line is **reduced** to what was paid (same charge id, so earmarks still match) and that money stays the unit's share instead of moving to other dues. Fully paid lines and issued receipts are untouched. Then add a corrected one if needed.
+- The Overview shows each collection's progress ("45 of 72 flats paid · Rs 225,000 of Rs 360,000") and a WhatsApp button that announces it to the group.
+- Creating one is idempotent by `requestId`, like payments, so a retry on bad signal never charges everyone twice.
+
+**Not yet**: paying in instalments over several months, and a due date or late fee of its own. Both fit later as fields on the collection.
+
+### 15.7 Deliberately not supported
+
+- **No formula language or free-form conditions** ("if Block A and 2 cars then…"). Every case found so far fits the three pricing kinds. If one doesn't, we add a fourth kind to the engine, not a formula editor.
+- **No per-unit price overrides.** Use a choice option such as "Special rate" instead, so it stays visible and auditable.
+- **Later, as new charge kinds on the same ledger**: discounts / concessions, quarterly / yearly cycles, metered (reading-based) charges.
+
+### 15.8 Where it lives
+
+- Types: `CollectConfig`, `UnitField`, `ChargeRule`, `PaymentMethod` in `lib/collect/types.ts`. On AWS it is one `jsonb` document per org (`collect_settings.config`); unit details are `collect_units.values jsonb`.
+- Engine (`lib/collect/ledger.ts`, same code in the Lambda): `ruleAmount` prices a unit, `unitStatus` allocates payments, and `recordPayment` checks the method policy and the earmarks. `createCollection`, `closeCollection` and `collectionProgress` handle one-time collections (`OneTimeCollection` in `types.ts`).
+- Starting templates (Building, Committee, Academy) in `lib/collect/templates.ts` pre-fill words, details, charges and methods for setup step 1 (§6.1). The demo's **Reset** offers them.

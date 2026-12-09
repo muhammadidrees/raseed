@@ -14,6 +14,7 @@ export const GENESIS_HASH = "0".repeat(64);
 
 export function receiptSnapshotText(s: ReceiptSnapshot): string {
   // Build with a fixed key order (object literal order is preserved by JSON.stringify).
+  // v2 adds `method` right after `mode`; v1 text is never re-serialized, only re-hashed.
   const ordered: ReceiptSnapshot = {
     v: s.v,
     kind: s.kind,
@@ -27,6 +28,7 @@ export function receiptSnapshotText(s: ReceiptSnapshot): string {
     amount: s.amount,
     currency: s.currency,
     mode: s.mode,
+    ...(s.method !== undefined ? { method: s.method } : {}),
     lines: s.lines.map((l) => ({ m: l.m, r: l.r, icon: l.icon, name: l.name, amount: l.amount })),
     advance: s.advance,
     balanceAfter: s.balanceAfter,
@@ -79,7 +81,8 @@ export type StatementSnapshot = {
   balance: number;
   paidUpTo: string | null;
   due: { m: string; icon: string; name: string; amount: number; old: boolean }[];
-  recent: { no: string; at: string; amount: number; mode: "cash" | "bank" }[];
+  /** `mode` is the payment method's name (older links: "cash" | "bank"). */
+  recent: { no: string; at: string; amount: number; mode: string }[];
 };
 
 function toBase64Url(text: string): string {

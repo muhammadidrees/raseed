@@ -13,8 +13,8 @@
  */
 
 import type { StatementSnapshot } from "./documents";
-import type { Dashboard, ReceiptRecord, UnitStatus } from "./ledger";
-import type { CollectConfig, Member, Month, Payment, PaymentMode, Unit } from "./types";
+import type { CollectionInput, Dashboard, ReceiptRecord, UnitStatus } from "./ledger";
+import type { CollectConfig, Member, Month, OneTimeCollection, Payment, PaymentMode, Unit } from "./types";
 
 export type Session = {
   member: Member;
@@ -65,6 +65,17 @@ export type SettingsView = {
 
 export type LedgerCheck = { ok: boolean; problem: string | null; chainHead: string; receipts: number };
 
+export type RecordPaymentInput = {
+  unitId: string;
+  amount: number;
+  mode: PaymentMode;
+  chargeIds?: string[];
+  requestId: string;
+};
+
+/** A one-time collection to post now (`requestId` makes a retry harmless). */
+export type CreateCollectionInput = CollectionInput & { requestId: string };
+
 export interface CollectBackend {
   readonly kind: "local" | "http";
 
@@ -72,8 +83,12 @@ export interface CollectBackend {
   session(): Promise<Session>;
   board(): Promise<Board>;
   unit(unitId: string): Promise<UnitDetail>;
-  /** `requestId` is generated once per tap so retries never double-record. */
-  recordPayment(input: { unitId: string; amount: number; mode: PaymentMode; requestId: string }): Promise<RecordResult>;
+  /**
+   * `mode` is a payment method id from `config.methods`. `chargeIds` earmarks
+   * the payment to the ticked due lines (omit = oldest first). `requestId` is
+   * generated once per tap so retries never double-record.
+   */
+  recordPayment(input: RecordPaymentInput): Promise<RecordResult>;
   /** Collector's own receipt, within the undo window. */
   undoReceipt(docId: string): Promise<ReceiptRecord>;
   cashSummary(): Promise<CashSummary>;
@@ -88,6 +103,10 @@ export interface CollectBackend {
   decideLateFees(decisions: { unitId: string; month: Month; apply: boolean }[]): Promise<void>;
   waiveCharge(chargeId: string, reason: string): Promise<void>;
   confirmHandover(collectorId: string, amount: number): Promise<void>;
+  /** Post a one-time charge (emergency repair, generator petrol) to the chosen units now. */
+  createCollection(input: CreateCollectionInput): Promise<OneTimeCollection>;
+  /** Stop a one-time collection: unpaid lines are waived, part-paid ones reduced to what was paid. */
+  closeCollection(id: string, reason: string): Promise<{ waived: number; reduced: number }>;
   settings(): Promise<SettingsView>;
   saveSettings(input: { name: string; config: CollectConfig; applyToCurrentMonth: boolean }): Promise<void>;
   saveUnits(units: Unit[]): Promise<void>;

@@ -9,7 +9,9 @@ import type {
   Board,
   CashSummary,
   CollectBackend,
+  CreateCollectionInput,
   LedgerCheck,
+  RecordPaymentInput,
   RecordResult,
   Session,
   SettingsView,
@@ -17,7 +19,7 @@ import type {
 } from "./backend";
 import type { StatementSnapshot } from "./documents";
 import { CollectError, type Dashboard, type ErrorCode, type ReceiptRecord, type UnitStatus } from "./ledger";
-import type { CollectConfig, Month, Unit } from "./types";
+import type { CollectConfig, Month, OneTimeCollection, Unit } from "./types";
 
 type Options = {
   apiUrl: string;
@@ -54,8 +56,7 @@ export class HttpBackend implements CollectBackend {
   session = () => this.call<Session>("GET", "/session");
   board = () => this.call<Board>("GET", "/board");
   unit = (unitId: string) => this.call<UnitDetail>("GET", `/units/${unitId}`);
-  recordPayment = (input: { unitId: string; amount: number; mode: "cash" | "bank"; requestId: string }) =>
-    this.call<RecordResult>("POST", "/payments", input);
+  recordPayment = (input: RecordPaymentInput) => this.call<RecordResult>("POST", "/payments", input);
   undoReceipt = (docId: string) => this.call<ReceiptRecord>("POST", `/receipts/${docId}/undo`, {});
   cashSummary = () => this.call<CashSummary>("GET", "/cash");
 
@@ -72,6 +73,9 @@ export class HttpBackend implements CollectBackend {
   waiveCharge = (chargeId: string, reason: string) => this.call<void>("POST", `/charges/${chargeId}/waive`, { reason });
   confirmHandover = (collectorId: string, amount: number) =>
     this.call<void>("POST", "/handovers", { collectorId, amount });
+  createCollection = (input: CreateCollectionInput) => this.call<OneTimeCollection>("POST", "/collections", input);
+  closeCollection = (id: string, reason: string) =>
+    this.call<{ waived: number; reduced: number }>("POST", `/collections/${id}/close`, { reason });
   settings = () => this.call<SettingsView>("GET", "/settings");
   saveSettings = (input: { name: string; config: CollectConfig; applyToCurrentMonth: boolean }) =>
     this.call<void>("PUT", "/settings", input);
