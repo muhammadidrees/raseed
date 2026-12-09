@@ -336,7 +336,7 @@ function CollectSheet({ unitId, board, onClose }: { unitId: string; board: Board
     total > 0
       ? whatsappHref(
           status.unit.phone,
-          reminderMessage(detail.statement, backend.statementUrl(detail.statement, unitId), cfg.lateFee.enabled ? cfg.lateFee : undefined),
+          reminderMessage(detail.statement, backend.statementUrl(detail), cfg.lateFee.enabled ? cfg.lateFee : undefined),
         )
       : null;
 

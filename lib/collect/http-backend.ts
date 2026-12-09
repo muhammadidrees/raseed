@@ -17,7 +17,7 @@ import type {
   SettingsView,
   UnitDetail,
 } from "./backend";
-import { encodeShared, type StatementSnapshot } from "./documents";
+import { encodeShared } from "./documents";
 import { CollectError, type Dashboard, type ErrorCode, type ReceiptRecord, type UnitStatus } from "./ledger";
 import type { CollectConfig, Month, OneTimeCollection, Unit } from "./types";
 
@@ -91,9 +91,11 @@ export class HttpBackend implements CollectBackend {
     return `${origin}/collect/r?d=${encodeShared({ s: record.doc.snapshotText, h: record.doc.contentHash, x })}`;
   }
 
-  /** A statement is what was owed at that moment, so it travels inside the link (nothing to look up). */
-  statementUrl(statement: StatementSnapshot): string {
-    return `${this.opts.siteOrigin ?? ""}/collect/s?d=${encodeShared(statement)}`;
+  /** Short link to what the flat owes right now; falls back to a self-contained link. */
+  statementUrl(detail: UnitDetail): string {
+    const origin = this.opts.siteOrigin ?? "";
+    if (detail.statementToken) return `${origin}/s/${detail.statementToken}`;
+    return `${origin}/collect/s?d=${encodeShared(detail.statement)}`;
   }
 
   /** Not part of the contract: wipe example data (owner only; real receipts can't be wiped). */

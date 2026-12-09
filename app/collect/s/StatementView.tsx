@@ -12,14 +12,18 @@ import {
   Stack,
   Text,
 } from "@mantine/core";
-import { decodeStatement } from "@/lib/collect/documents";
+import { decodeStatement, type StatementSnapshot } from "@/lib/collect/documents";
 import { formatMoney, monthLabel } from "@/lib/collect/ledger";
 import { receiptMethodName } from "@/lib/collect/types";
 
-/** "How much do I owe?" — the payer's statement, opened from a WhatsApp reminder. */
-export function StatementView() {
+/**
+ * "How much do I owe?" — the payer's statement, opened from a WhatsApp
+ * reminder. Server organizations pass it in (/s/{token}, worked out fresh);
+ * the demo carries it inside the link (?d=).
+ */
+export function StatementView({ statement }: { statement?: StatementSnapshot }) {
   const params = useSearchParams();
-  const s = decodeStatement(params.get("d") ?? "");
+  const s = statement ?? decodeStatement(params.get("d") ?? "");
   if (!s) {
     return (
       <Center h="100dvh">

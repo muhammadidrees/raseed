@@ -41,6 +41,8 @@ export type UnitDetail = {
   receipts: ReceiptRecord[];
   pending: Payment[];
   statement: StatementSnapshot;
+  /** Server organizations: code for the short reminder link /s/{token}. */
+  statementToken?: string;
 };
 
 export type RecordResult = {
@@ -117,7 +119,8 @@ export interface CollectBackend {
 
   // --- Links (synchronous; depend on how the backend serves documents) -----
   receiptUrl(record: ReceiptRecord): string;
-  statementUrl(statement: StatementSnapshot, unitId: string): string;
+  /** Link for a WhatsApp reminder: short /s/{token} on the server, self-contained in the demo. */
+  statementUrl(detail: UnitDetail): string;
 }
 
 export function newRequestId(): string {

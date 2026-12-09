@@ -54,4 +54,14 @@ export class FileStore extends MemoryStore {
     this.pull();
     return super.receiptByToken(token);
   }
+  async statementToken(orgId: string, unitId: string) {
+    this.pull();
+    const token = await super.statementToken(orgId, unitId);
+    this.push();
+    return token;
+  }
+  async statementLink(token: string) {
+    this.pull();
+    return super.statementLink(token);
+  }
 }

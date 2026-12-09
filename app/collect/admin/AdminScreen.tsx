@@ -701,7 +701,7 @@ function UnitDues({ unitId, currency }: { unitId: string; currency: string }) {
           leftSection={<IconBrandWhatsapp size={16} />}
           href={whatsappHref(
             d.status.unit.phone,
-            reminderMessage(d.statement, backend.statementUrl(d.statement, unitId), lf.enabled ? lf : undefined),
+            reminderMessage(d.statement, backend.statementUrl(d), lf.enabled ? lf : undefined),
           )}
         >
           Send reminder

@@ -19,7 +19,7 @@ import type {
   SettingsView,
   UnitDetail,
 } from "./backend";
-import { encodeShared, type StatementSnapshot } from "./documents";
+import { encodeShared } from "./documents";
 import { TEMPLATES, templateOrg, type TemplateId } from "./templates";
 import { bringUpToDate, migrateOrgData, type Dashboard, type ReceiptRecord, type UnitStatus } from "./ledger";
 import { OPS, type Operation } from "./operations";
@@ -153,8 +153,8 @@ export class LocalBackend implements CollectBackend {
     return `${origin()}/collect/r?d=${encodeShared({ s: record.doc.snapshotText, h: record.doc.contentHash, x })}`;
   }
 
-  statementUrl(statement: StatementSnapshot): string {
-    return `${origin()}/collect/s?d=${encodeShared(statement)}`;
+  statementUrl(detail: UnitDetail): string {
+    return `${origin()}/collect/s?d=${encodeShared(detail.statement)}`;
   }
 
   // --- Demo only (not part of the contract) --------------------------------

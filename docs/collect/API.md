@@ -98,10 +98,11 @@ Receipts issued from now on are snapshot `v: 2`, which adds `method` (the method
 | Page | Notes |
 | --- | --- |
 | `/r/{token}` | Short receipt link (`raseedhq.com/r/eJ5gZDqZjh`). `token` is 10 random characters from a 57-letter alphabet without 0/O/1/l/I (≈58 bits), set when the receipt is issued (`LockedDocument.token`, not part of the hashed text). The page loads the locked text from `collect_receipts`, re-hashes it in the reader's browser ("fingerprint matches"), and shows live CANCELLED status. The link preview title is "✓ Rs 3,000 received — Flat 104". |
-| `/collect/s?d=…` | Statement link. A statement is what was owed at that moment, so it travels inside the link; nothing is looked up. |
+| `/s/{token}` | Short reminder (statement) link (`raseedhq.com/s/agbu2kUKHh`). One permanent token per unit (`collect_links`), made the first time the unit is opened (`GET /units/{id}` returns it as `statementToken`). The page works out what the unit owes **now**, on every visit, and never saves: a reminder opened after paying shows "Nothing due". |
 
-The public demo's receipt links are self-contained (`/collect/r?d=…`, ~770
-characters): it has no server to look them up.
+The public demo's receipt and statement links are self-contained
+(`/collect/r?d=…`, `/collect/s?d=…`, ~770 characters): it has no server to
+look them up.
 
 ## Storage (Postgres)
 
@@ -120,6 +121,8 @@ Plain Postgres + `pgcrypto`, so it moves to RDS unchanged.
 - `collect_commit(org, version, state, receipts)` saves state and inserts new
   receipts in one transaction, or returns NULL if someone saved first.
   `collect_create`, `collect_reset_demo` likewise. Executable by `service_role` only.
+- `collect_links` — short statement codes: `token`, `organization_id`, `kind`
+  (`statement`), `unit_id`; one per unit; removed with example data.
 - RLS on with no policies and no grants for `anon`/`authenticated`: phones never
   read these tables; only the server, with `SUPABASE_SECRET_KEY`.
 - Each operation declares which receipts it reads (`DocQuery`), so the grid,

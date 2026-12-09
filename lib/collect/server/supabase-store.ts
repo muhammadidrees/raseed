@@ -6,6 +6,7 @@
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { newToken } from "../documents";
 import type { DocQuery } from "../operations";
 import type { LockedDocument } from "../types";
 import { cancellationOf, type CollectStore, type LoadedOrg, type OrgState, type PublicReceipt } from "./store";
@@ -119,5 +120,48 @@ export class SupabaseStore implements CollectStore {
       "Load receipt status",
     ) as { events: OrgState["events"] | null } | null;
     return { doc: toDoc(row), cancelled: cancellationOf(org?.events ?? [], row.id) };
+  }
+
+  async statementToken(orgId: string, unitId: string): Promise<string> {
+    const find = async () =>
+      check(
+        await this.db
+          .from("collect_links")
+          .select("token")
+          .eq("organization_id", orgId)
+          .eq("kind", "statement")
+          .eq("unit_id", unitId)
+          .maybeSingle(),
+        "Load statement link",
+      ) as { token: string } | null;
+    const found = await find();
+    if (found) return found.token;
+    // Two phones opening the same flat at once: the second insert is ignored
+    // and both read back the one token that won.
+    check(
+      await this.db
+        .from("collect_links")
+        .upsert(
+          { token: newToken(), organization_id: orgId, kind: "statement", unit_id: unitId },
+          { onConflict: "organization_id,kind,unit_id", ignoreDuplicates: true },
+        ),
+      "Save statement link",
+    );
+    const made = await find();
+    if (!made) throw new Error("Statement link was not saved");
+    return made.token;
+  }
+
+  async statementLink(token: string) {
+    const row = check(
+      await this.db
+        .from("collect_links")
+        .select("organization_id, unit_id")
+        .eq("token", token)
+        .eq("kind", "statement")
+        .maybeSingle(),
+      "Load statement link",
+    ) as { organization_id: string; unit_id: string } | null;
+    return row ? { orgId: row.organization_id, unitId: row.unit_id } : null;
   }
 }

@@ -7,6 +7,7 @@
  * Moving to AWS = one more implementation over plain `pg`.
  */
 
+import { newToken } from "../documents";
 import { CollectError } from "../ledger";
 import type { DocQuery } from "../operations";
 import type { LockedDocument, OrgData } from "../types";
@@ -36,6 +37,10 @@ export interface CollectStore {
   /** Wipe an org that still runs on example data. Returns false for real data. */
   resetDemo(orgId: string): Promise<boolean>;
   receiptByToken(token: string): Promise<PublicReceipt | null>;
+  /** Permanent short code for a unit's statement link (/s/{token}); made the first time it's asked for. */
+  statementToken(orgId: string, unitId: string): Promise<string>;
+  /** Which organization and unit a statement code belongs to. */
+  statementLink(token: string): Promise<{ orgId: string; unitId: string } | null>;
 }
 
 export function stripDocs(org: OrgData): OrgState {
@@ -56,7 +61,14 @@ export function matchDocs(docs: LockedDocument[], q: DocQuery): LockedDocument[]
   return docs.filter((d) => ids.has(d.id));
 }
 
-type Row = { state: OrgState; version: number; demo: boolean; docs: LockedDocument[] };
+type Row = {
+  state: OrgState;
+  version: number;
+  demo: boolean;
+  docs: LockedDocument[];
+  /** unitId → statement link token. */
+  links?: Record<string, string>;
+};
 
 /** In-memory store with the same rules as the database (tests, and the dev file store). */
 export class MemoryStore implements CollectStore {
@@ -114,6 +126,21 @@ export class MemoryStore implements CollectStore {
     for (const row of Object.values(this.rows)) {
       const doc = row.docs.find((d) => d.token === token);
       if (doc) return this.copy({ doc, cancelled: cancellationOf(row.state.events, doc.id) });
+    }
+    return null;
+  }
+
+  async statementToken(orgId: string, unitId: string) {
+    const row = this.rows[orgId];
+    if (!row) throw new CollectError("not_found", "Collect isn't set up for this organization yet");
+    row.links ??= {};
+    return (row.links[unitId] ??= newToken());
+  }
+
+  async statementLink(token: string) {
+    for (const [orgId, row] of Object.entries(this.rows)) {
+      const unitId = Object.keys(row.links ?? {}).find((u) => row.links![u] === token);
+      if (unitId) return { orgId, unitId };
     }
     return null;
   }

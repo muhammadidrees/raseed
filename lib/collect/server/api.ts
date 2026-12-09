@@ -4,7 +4,9 @@
  * app/api/collect/v1/orgs/[slug]/[...path]/route.ts and by the tests.
  */
 
-import { CollectError, bringUpToDate, migrateOrgData } from "../ledger";
+import type { UnitDetail } from "../backend";
+import type { StatementSnapshot } from "../documents";
+import { CollectError, bringUpToDate, migrateOrgData, statementSnapshot } from "../ledger";
 import { OPS, type OpName, type Operation } from "../operations";
 import { isTemplateId, startingOrg } from "../templates";
 import type { Member, OrgData } from "../types";
@@ -118,6 +120,27 @@ export function errorResponse(e: unknown): ApiResponse {
   return json(500, { code: "invalid", message: "Something went wrong on the server — please try again" });
 }
 
+/**
+ * Public statement page (/s/{token}): what the unit owes right now, worked out
+ * fresh on every visit and never saved. A reminder opened after paying shows
+ * "Nothing due". Null for an unknown code or a unit that no longer exists.
+ */
+export async function statementByToken(
+  store: CollectStore,
+  token: string,
+  now = new Date(),
+): Promise<StatementSnapshot | null> {
+  const link = await store.statementLink(token);
+  if (!link) return null;
+  const loaded = await store.load(link.orgId);
+  if (!loaded) return null;
+  const org = migrateOrgData({ ...loaded.state, documents: [] }, now);
+  if (!org || !org.units.some((u) => u.id === link.unitId)) return null;
+  bringUpToDate(org, now);
+  org.documents = await store.docs(link.orgId, { unitId: link.unitId });
+  return statementSnapshot(org, link.unitId, now);
+}
+
 /** Owner only: start Collect from a template, with or without example data. */
 async function setUp(store: CollectStore, caller: Caller, body: Body) {
   if (caller.member.role !== "owner") throw new CollectError("forbidden", "Only the owner can start Collect");
@@ -161,6 +184,11 @@ export async function handleRequest(
       if (route.name === "session") {
         const s = result as { org: object };
         return json(200, { ...s, org: { ...s.org, demo } });
+      }
+      if (route.name === "unit") {
+        // The short link for this flat's reminders (/s/{token}).
+        const d = result as UnitDetail;
+        d.statementToken = await store.statementToken(caller.org.id, d.status.unit.id);
       }
       if (route.name === "exportCsv") return { status: 200, body: result as string, contentType: "text/csv; charset=utf-8" };
       return result === undefined ? { status: 204, body: "", contentType: "text/plain" } : json(200, result);

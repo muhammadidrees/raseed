@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Board, RecordResult, Session, UnitDetail } from "../backend";
 import type { LedgerCheck } from "../backend";
-import type { ReceiptRecord } from "../ledger";
+import type { ReceiptRecord, UnitStatus } from "../ledger";
 import type { DocQuery } from "../operations";
 import type { LockedDocument } from "../types";
-import { handleRequest, type Caller } from "./api";
+import { handleRequest, statementByToken, type Caller } from "./api";
 import { MemoryStore, type OrgState } from "./store";
 
 const ORG = { id: "org-1", slug: "gulberg", name: "Gulberg Heights" };
@@ -152,5 +152,40 @@ describe("Collect server API", () => {
     const res = await handleRequest(store, owner, "GET", "/export/receipts.csv", undefined);
     expect(res.contentType).toContain("text/csv");
     expect(res.body.split("\n")[0]).toContain("Receipt");
+  });
+
+  it("reminders get a short link that always shows what the flat owes now", async () => {
+    const store = await sampleBuilding();
+    const owing = (await call<UnitStatus[]>(store, owner, "GET", "/defaulters")).data[0];
+    const unitId = owing.unit.id;
+
+    const first = await call<UnitDetail>(store, owner, "GET", `/units/${unitId}`);
+    const token = first.data.statementToken!;
+    expect(token).toMatch(/^[2-9A-HJ-NP-Za-km-z]{10}$/);
+    // Same flat, same link; another flat, another link.
+    expect((await call<UnitDetail>(store, admin, "GET", `/units/${unitId}`)).data.statementToken).toBe(token);
+    const other = (await call<UnitDetail>(store, owner, "GET", "/units/u101")).data.statementToken;
+    expect(other).not.toBe(token);
+
+    const before = await statementByToken(store, token);
+    expect(before?.unit).toBe(owing.unit.label);
+    expect(before?.balance).toBe(owing.totalDue - owing.advance);
+    expect(before!.balance).toBeGreaterThan(0);
+
+    await call(store, owner, "POST", "/payments", {
+      unitId,
+      amount: before!.balance,
+      mode: "cash",
+      requestId: "pay-all",
+    });
+    const after = await statementByToken(store, token);
+    expect(after?.balance).toBe(0);
+    expect(after?.recent[0].amount).toBe(before!.balance);
+
+    expect(await statementByToken(store, "NoSuchCode9")).toBeNull();
+
+    // Wiping example data takes its links with it.
+    expect((await call(store, owner, "POST", "/reset", {})).status).toBe(200);
+    expect(await statementByToken(store, token)).toBeNull();
   });
 });
