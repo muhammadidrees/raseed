@@ -93,6 +93,8 @@ Supabase Auth settings to confirm in the dashboard:
 - Env vars `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` for Production + Preview + Development.
 - Domains: attach `raseedhq.com` (and ideally redirect `www.raseedhq.com → raseedhq.com`).
 - Deploy is git-driven (no `gh-pages` target — that script was removed).
+- Server functions run in **Dublin** (`vercel.json` → `regions: ["dub1"]`), next to the Supabase database in eu-west-1. Route-level `preferredRegion` alone was ignored (functions landed in `iad1`, ~1.2 s per receipt page).
+- Today `raseedhq.com` redirects to `www.raseedhq.com` (www is the primary domain in Vercel), so share links read `https://www.raseedhq.com/…`.
 
 ## Provisioning runbook (gated alpha)
 
