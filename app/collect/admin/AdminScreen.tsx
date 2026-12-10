@@ -73,6 +73,7 @@ import {
   type UnitField,
 } from "@/lib/collect/types";
 import { useCollect, useLoad } from "../CollectProvider";
+import { InstallAppBanner } from "../InstallApp";
 import { DemoBar, Muted, downloadText, monthTitle } from "../shared";
 
 export function AdminScreen() {
@@ -106,6 +107,7 @@ export function AdminScreen() {
     <>
       <DemoBar admin />
       <Container size="lg" py="md" px="sm">
+        <InstallAppBanner />
         <Group justify="space-between" mb="md" className="no-print" wrap="nowrap">
           <Group gap="sm" wrap="nowrap">
             <ActionIcon component={Link} href={paths.collector} variant="subtle" size="lg" aria-label="Collector screen">

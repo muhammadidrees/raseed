@@ -52,6 +52,7 @@ import {
   type PaymentMode,
 } from "@/lib/collect/types";
 import { useCollect, useLoad } from "./CollectProvider";
+import { InstallAppBanner } from "./InstallApp";
 import { AdminLink, COLORS, DemoBar, monthTitle, toneOf, useTicker } from "./shared";
 
 export function CollectorScreen() {
@@ -85,6 +86,7 @@ export function CollectorScreen() {
     <>
       <DemoBar />
       <Container size={560} px="sm" py="md">
+        <InstallAppBanner />
         <Group justify="space-between" align="flex-start" mb="xs" wrap="nowrap">
           <Box>
             <Text size="sm" c="dimmed">
